@@ -109,9 +109,9 @@ Detalles que Windows obliga a manejar y están cubiertos por tests:
 │   ├── state/
 │   └── backups/
 ├── skills/clickup-task-flow/  ← nuevo
-├── commands/                  ← nuevo: tarea.md, clickup-setup.md, clickup-config.md
+├── commands/                  ← nuevo: task.md, clickup-setup.md, clickup-config.md
 ├── agents/clickup-ops.md      ← nuevo: subagente de solo lectura (Haiku) que busca duplicados
-└── settings.json              ← MODIFICADO: se agregan 6 hooks y permisos de lectura
+└── settings.json              ← MODIFICADO: se agregan 7 hooks y permisos de lectura
 ```
 
 **`settings.json` se modifica por unión, nunca por reemplazo.** Se hace un backup con timestamp
@@ -197,7 +197,7 @@ esa evidencia en la mano, el hook `Stop` puede negarse a cerrar el turno.
 > El modelo sigue siendo el único que puede escribir en ClickUp.
 > Deja de ser el único que sabe si escribió.
 
-### Los seis hooks
+### Los siete hooks
 
 Los ejecuta **el harness de Claude Code, no el modelo**. Esa distinción es el punto: una
 instrucción se puede olvidar o diluir cuando el contexto se comprime en una sesión larga; un hook
@@ -210,6 +210,7 @@ no.
 | `PostToolUse` | Después de cada escritura MCP a ClickUp | Registra la mutación **real**, leyendo el resultado de la herramienta |
 | `PreToolUse` | Antes de **arrancar o cargar** tiempo | **Cancela la llamada** si no está probado que el token es de quien ejecuta. Parar el reloj nunca se bloquea |
 | `PostToolUse` | Después de cada llamada al **cronómetro** | Sabe si quedó un reloj corriendo, y sobre qué tarea |
+| `PostToolUse` | Después de leer una tarea (`clickup_get_task`) | Aprende el nombre real de la tarea. **No** cuenta como evidencia de trabajo |
 | `Stop` | Al querer terminar el turno | **No deja cerrar** con una tarea reclamada y sin ninguna mutación registrada |
 
 `Bash` está en el matcher del candado a propósito: sin él, `cat > archivo <<EOF`, `sed -i`, `tee`,
@@ -501,16 +502,52 @@ otra persona descubra el trabajo duplicado en el merge.
 
 | Comando | Qué hace |
 | --- | --- |
-| `/tarea <descripción>` | Decide si amerita tarea, valida contra el tablero, la crea o la reclama |
-| `/tarea fin <id>` | Cierra: `complete` o handoff, con el comentario de cierre |
-| `/tarea pausa <motivo>` | `on hold` diciendo dónde quedó. Nunca se deja en `in progress` |
-| `/tarea estado` | Qué está en curso, quién lo tiene, qué está libre, y colisiones ya ocurridas |
-| `/tarea handoff` | Lo que espera trabajo del otro rol |
-| `/tarea bloqueos` | Las `on hold` con un pedido concreto adentro — no salen en ningún filtro habitual |
+| `/task <descripción>` | Decide si amerita tarea, valida contra el tablero, la crea o la reclama |
+| `/task end <id>` | Cierra: `complete` o handoff, con el comentario de cierre |
+| `/task pause <motivo>` | `on hold` diciendo dónde quedó. Nunca se deja en `in progress` |
+| `/task status` | Qué está en curso, quién lo tiene, qué está libre, y colisiones ya ocurridas |
+| `/task handoff` | Lo que espera trabajo del otro rol |
+| `/task blocks` | Las `on hold` con un pedido concreto adentro — no salen en ningún filtro habitual |
 | `clickup-flow timer status` | ¿Hay un reloj corriendo, y las horas van a tu nombre? |
 | `clickup-flow timer verify --user-id <id>` | Registra de quién es el token. **Sin esto el cronómetro no arranca** |
 | `/clickup-setup` | Configura (o excluye, o reactiva) **este** proyecto |
 | `/clickup-config` | Identidad, preferencias globales, proyectos registrados, diagnóstico |
+
+Los comandos y la skill están en inglés desde la v1.1. Los nombres viejos de los subcomandos
+(`/task fin`, `pausa`, `bloqueo`, `bloqueos`, `estado`) se siguen aceptando como alias.
+
+### Idioma y público de lo que se escribe en ClickUp
+
+`/clickup-setup` pregunta dos cosas por proyecto:
+
+| Ajuste | Valores | Default |
+| --- | --- | --- |
+| `language` | Cualquier código: `en`, `es`, `pt-BR`… | `en` |
+| `audience` | `both` (resumen claro + detalle técnico), `plain` (solo lenguaje claro), `technical` | `both` |
+
+El **título va siempre en lenguaje claro**: es lo que se ve en el tablero. Se cambia después con
+`clickup-flow project set --language <código> --audience <público>` o globalmente con
+`clickup-flow config set defaults.language <código>`.
+
+Los **marcadores** de los comentarios son fijos y en inglés (`START`, `END`, `PROGRESS`,
+`WITHDRAWN`, `REOPENED`, `BLOCKED`, `PARALLEL WORK`), porque el protocolo los lee para saber quién
+tiene cada tarea. Los comentarios publicados con versiones anteriores (`INICIO`, `FIN`…) se siguen
+reconociendo.
+
+### Integración con claude-github-prs
+
+Si está instalado [claude-github-prs](https://github.com/OJoshuaCG/claude-github-prs), un PR
+puede agrupar varias tareas:
+
+1. Los commits terminan con `Closes: CU-<id>` (termina la tarea) o `Refs: CU-<id>` (la avanza).
+   El protocolo se lo indica al modelo cuando hay una tarea reclamada.
+2. `/pr` arma un PR con todas las tareas de la rama.
+3. Al abrir la sesión, esta herramienta lee el registro de entregas de claude-github-prs
+   (solo lectura) y avisa si hay tareas por reflejar: comentario `PROGRESS` con el enlace mientras
+   el PR está abierto, y cierre con `END` cuando se mezcla. Cada tarea se marca con
+   `prs ledger ack` para no repetirla.
+
+Sin claude-github-prs no cambia nada: el registro no existe y esta sección no aparece.
 
 ---
 
@@ -954,7 +991,7 @@ te da el comando exacto.
 clickup-flow migrate
 ```
 
-En tus tres repos va a encontrar seis conflictos: la skill del repo, el `/tarea` del repo, los dos
+En tus tres repos va a encontrar seis conflictos: la skill del repo, el `/task` del repo, los dos
 hooks, las entradas de `hooks` en el `settings.json` del repo, y el `CLAUDE.md`. Los dos últimos
 los marca como **a mano**, porque son archivos donde hay más cosas que no hay que tocar.
 

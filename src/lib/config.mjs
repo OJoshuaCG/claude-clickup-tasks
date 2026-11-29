@@ -320,6 +320,17 @@ export function defaultConfig() {
       // Cuántos días dura un "ahora no". Suficiente para no interrumpir una tarde de trabajo,
       // corto para que un proyecto que sí importaba no quede olvidado un semestre.
       snooze_days: 7,
+      // Idioma en que se escribe en ClickUp: títulos, descripciones y el cuerpo de los
+      // comentarios. Cualquier código (`en`, `es`, `pt-BR`…); el modelo redacta en ese idioma.
+      // Los MARCADORES de los comentarios (`START`, `END`…) no se traducen nunca: los lee el
+      // protocolo para saber quién tiene cada tarea.
+      language: 'en',
+      // Quién lee las tareas de este proyecto:
+      //   'both'      → resumen en lenguaje claro arriba + sección "detalle técnico" abajo.
+      //   'plain'     → solo lenguaje claro: qué pasa, a quién afecta, en qué estado va.
+      //   'technical' → descripción técnica directa, para el equipo de desarrollo.
+      // El TÍTULO va siempre en lenguaje claro: es lo que se ve en el tablero.
+      audience: 'both',
     },
     // Keyed by canonical project path. `git_remote` lets the same repo be recognised in a
     // second checkout without asking again.
@@ -845,7 +856,18 @@ export const OVERRIDABLE = Object.freeze([
   // hora y la herramienta interna donde registrar tiempo es puro ruido. Una respuesta global
   // tendría que estar mal en uno de los dos.
   'track_time',
+  // Por proyecto: el mismo equipo tiene repos que lee administración (lenguaje claro, en
+  // español) y repos internos de infraestructura (técnicos, en inglés).
+  'language',
+  'audience',
 ]);
+
+export const AUDIENCES = Object.freeze(['both', 'plain', 'technical']);
+
+/** ¿Es un código de idioma razonable? `en`, `es`, `pt-BR`. No valida contra una lista cerrada. */
+export function isLanguageCode(v) {
+  return /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(String(v ?? '').trim());
+}
 
 /** Global defaults with a project's overrides applied on top. */
 export function effectiveDefaults(config, entry) {

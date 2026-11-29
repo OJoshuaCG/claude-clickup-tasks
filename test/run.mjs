@@ -205,7 +205,7 @@ check('instala la skill con {{CLI}} sustituido', () => {
 });
 
 check('instala los tres comandos', () => {
-  for (const f of ['tarea.md', 'clickup-setup.md', 'clickup-config.md']) {
+  for (const f of ['task.md', 'clickup-setup.md', 'clickup-config.md']) {
     const p = path.join(fakeClaude, 'commands', f);
     assert(fs.existsSync(p), `falta ${f}`);
     assert(!fs.readFileSync(p, 'utf8').includes('{{CLI}}'), `${f} tiene {{CLI}} sin sustituir`);
@@ -1487,7 +1487,7 @@ check('la desinstalación quita lo nuestro y conserva lo del usuario', () => {
   );
   assertEqual(s.model, 'opus[1m]', 'model');
   assert(!fs.existsSync(path.join(fakeClaude, 'skills', 'clickup-task-flow')), 'quedó la skill');
-  assert(!fs.existsSync(path.join(fakeClaude, 'commands', 'tarea.md')), 'quedó /tarea');
+  assert(!fs.existsSync(path.join(fakeClaude, 'commands', 'task.md')), 'quedó /task');
 });
 
 check('la desinstalación no deja wrappers apuntando a un motor borrado', () => {

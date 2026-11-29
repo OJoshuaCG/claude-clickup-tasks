@@ -3,7 +3,7 @@
 // clickup-flow — installer.
 //
 // Installs a global ClickUp task protocol into the user's Claude Code setup: a skill, three slash
-// commands, and three hooks. One TUI implementation shared by Linux, macOS and Windows — the
+// commands, and seven hooks. One TUI implementation shared by Linux, macOS and Windows — the
 // shell wrappers (`install.sh`, `install.ps1`) only check for node and hand over to this file, so
 // the interactive logic exists once instead of twice and cannot drift between platforms.
 //
@@ -77,7 +77,7 @@ function toolVersion() {
 }
 
 const SKILL_NAME = 'clickup-task-flow';
-const COMMAND_FILES = ['tarea.md', 'clickup-setup.md', 'clickup-config.md'];
+const COMMAND_FILES = ['task.md', 'clickup-setup.md', 'clickup-config.md'];
 // Subagentes que la skill usa para que el texto de las búsquedas no entre al contexto del hilo
 // principal.
 const AGENT_FILES = ['clickup-ops.md'];
@@ -835,7 +835,7 @@ async function install(args) {
   say(`  ${c.green('2.')} La primera sesión te va a avisar que ese proyecto no tiene espacio de`);
   say(`     ClickUp asignado. Corré ${c.cyan('/clickup-setup')} y elegí espacio, lista y modo`);
   say('     — o excluílo, que también queda registrado y no se vuelve a preguntar.');
-  say(`  ${c.green('3.')} A partir de ahí, ${c.cyan('/tarea <descripción>')} hace todo el ciclo.`);
+  say(`  ${c.green('3.')} A partir de ahí, ${c.cyan('/task <descripción>')} hace todo el ciclo.`);
   say('');
   if (!config.identity.confirmed) {
     say(`  ${c.yellow(SYM.warn)} La identidad todavía no está resuelta, así que el protocolo NO va a`);

@@ -256,7 +256,7 @@ check('el FRONTEND sabe que su bandeja NO es `to do`', () => {
 check('el FRONTEND puede pedir trabajo aunque el backend no esté registrado', () => {
   const out = PR.renderContext(ctxFor({ mode: 'tasks', list_id: '1', role: 'frontend' }));
   assert(out.includes('exista o no'), 'no aclara que el pedido no depende del repo registrado');
-  assert(out.includes('/tarea bloqueo'), 'no dice cómo dejar el pedido');
+  assert(out.includes('/task blocked'), 'no dice cómo dejar el pedido');
   assert(
     out.includes('Nunca devuelvas una tarea a `update required`'),
     'no prohíbe devolver al estado de handoff',
@@ -278,7 +278,7 @@ check('una colisión se plantea UNA vez y ofrece tres salidas', () => {
 
 check('si el usuario decide seguir, el aviso a la otra persona es obligatorio', () => {
   const out = PR.renderContext(ctxFor({ mode: 'tasks', list_id: '1', role: 'backend' }));
-  assert(out.includes('TRABAJO EN PARALELO'), 'no exige el comentario');
+  assert(out.includes('PARALLEL WORK'), 'no exige el comentario');
   assert(out.includes('notify_all'), 'no exige la notificación');
   assert(out.includes('NO es opcional'), 'no marca el comentario como obligatorio');
   assert(out.includes('en el merge'), 'no explica qué evita');
@@ -287,7 +287,7 @@ check('si el usuario decide seguir, el aviso a la otra persona es obligatorio', 
 check('una tarea cerrada tampoco es un veto', () => {
   const out = PR.renderContext(ctxFor({ mode: 'tasks', list_id: '1', role: 'fullstack' }));
   assert(out.includes('no prohíbe volver a tocarla'), 'trata `complete` como veto');
-  assert(out.includes('REAPERTURA'), 'no menciona la reapertura como salida');
+  assert(out.includes('REOPENED'), 'no menciona la reapertura como salida');
 });
 
 check('un proyecto sin registrar produce el texto de "no configurado"', () => {

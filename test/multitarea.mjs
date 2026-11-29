@@ -374,7 +374,7 @@ check('`--force` toma la tarea igual, pero lo dice fuerte', () => {
     session: 'sesion-b',
   });
   assert(r.code === 0, 'ni con --force dejó');
-  assert(/TRABAJO EN PARALELO/.test(r.out), 'no exige el comentario que avisa a la otra persona');
+  assert(/PARALLEL WORK/.test(r.out), 'no exige el comentario que avisa a la otra persona');
 });
 
 console.log('\nEL VENCIMIENTO: DEJAR DE TRATAR UN TIMESTAMP VIEJO COMO UNA PERSONA\n');

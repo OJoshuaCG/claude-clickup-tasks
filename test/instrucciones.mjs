@@ -39,7 +39,7 @@ const assert = (c, m) => {
 
 const leer = (p) => fs.readFileSync(p, 'utf8');
 const SKILL = leer(path.join(ASSETS, 'skills', 'clickup-task-flow', 'SKILL.md'));
-const TAREA = leer(path.join(ASSETS, 'commands', 'tarea.md'));
+const TAREA = leer(path.join(ASSETS, 'commands', 'task.md'));
 const SETUP = leer(path.join(ASSETS, 'commands', 'clickup-setup.md'));
 const CONFIG_CMD = leer(path.join(ASSETS, 'commands', 'clickup-config.md'));
 const PROTO = leer(PROTOCOL);
@@ -57,7 +57,7 @@ check('nunca se enseña a asignar con "me"', () => {
   // Y en ningún asset puede haber un ejemplo que lo use como valor de assignees.
   for (const [nombre, texto] of [
     ['SKILL.md', SKILL],
-    ['tarea.md', TAREA],
+    ['task.md', TAREA],
     ['clickup-setup.md', SETUP],
   ]) {
     assert(
@@ -69,16 +69,16 @@ check('nunca se enseña a asignar con "me"', () => {
 
 check('el bloqueo avisa UNA vez y no veta para siempre', () => {
   // Requisito explícito: se bloquea una vez explicando el motivo, con opción de continuar.
-  const enSkill = /no\s+(le\s+)?vet|una\s+(sola\s+)?vez|puede\s+seguir|si\s+lo\s+desea/i.test(SKILL);
+  const enSkill = /does\s+not\s+veto|raised\s+once|only\s+once|can\s+(still\s+)?continue|if\s+they\s+(so\s+)?wish/i.test(SKILL);
   assert(enSkill, 'el SKILL.md ya no dice que un estado no veta el trabajo');
   assert(
-    /sobreescrib|sobrescrib|crear\s+una\s+nueva|otra\s+tarea/i.test(TAREA + SKILL),
+    /overwrit|create\s+a\s+new|another\s+task|not\s+the\s+same\s+task/i.test(TAREA + SKILL),
     'no se ofrece la salida de sobrescribir o crear otra cuando sólo PARECE la misma tarea',
   );
 });
 
 check('siempre se busca antes de crear, y paginando hasta el final', () => {
-  assert(/busc/i.test(SKILL), 'el SKILL.md no manda buscar antes de crear');
+  assert(/search/i.test(SKILL), 'el SKILL.md no manda buscar antes de crear');
   // Sin paginar, la búsqueda anticolisión puede no ver la tarea que ya existe y duplicarla —
   // que es exactamente lo que la herramienta existe para evitar. La API pagina a 100.
   const pagina = /has_more|next_page|next_cursor|pagin/i;
@@ -116,17 +116,17 @@ check('el setup dice qué hacer si la jerarquía vuelve SIN listas', () => {
   // no rompía nada porque el cuerpo seguía mencionando `children: []` — y un test que sobrevive a
   // que le saquen la mitad de lo que verifica no está verificando eso.
   const debeEstar = [
-    [/### Si la jerarquía vuelve vacía o sin listas/, 'la sección del caso sin listas'],
+    [/### If the hierarchy comes back empty or without lists/, 'la sección del caso sin listas'],
     [/children:\s*\[\]/, 'la forma concreta en que llega la jerarquía vacía'],
-    [/No inventes un `list_id`/, 'la prohibición de inventar un list_id'],
-    [/bucle de reintentos/, 'la prohibición de reintentar en bucle'],
+    [/Do not invent a `list_id`/, 'la prohibición de inventar un list_id'],
+    [/retry loop/, 'la prohibición de reintentar en bucle'],
     [/has_more/, 'el paso de paginar antes de darse por vencido'],
     [/next_cursor/, 'el cursor con el que se pagina la jerarquía'],
     [/clickup_create_list/, 'la salida de crear la lista'],
-    [/preguntando\n?\s*\*\*primero\*\*|\*\*preguntando\s*\n?\s*primero\*\*|preguntando[\s\S]{0,30}primero/i, 'que crear la lista se pregunta primero'],
+    [/asking\n?\s*\*\*first\*\*|\*\*asking\s*\n?\s*first\*\*|asking[\s\S]{0,30}first/i, 'que crear la lista se pregunta primero'],
     [/clickup_get_list/, 'la verificación del list_id que pegue el usuario'],
-    [/sin escribir nada/, 'que el setup cierra sin escribir si no hay lista'],
-    [/configuración a medias/, 'por qué una configuración a medias es peor que ninguna'],
+    [/without writing anything/, 'que el setup cierra sin escribir si no hay lista'],
+    [/half-done configuration/, 'por qué una configuración a medias es peor que ninguna'],
   ];
   for (const [re, que] of debeEstar) {
     assert(re.test(SETUP), `el setup ya no dice ${que} (${re})`);
@@ -185,11 +185,11 @@ check('las preguntas al usuario van por la UI nativa, no por un menú de texto',
     'el setup ya no manda preguntar con AskUserQuestion',
   );
   assert(
-    /No imprimas listas numeradas/.test(SETUP),
+    /Do not print numbered lists/.test(SETUP),
     'el setup ya no prohíbe explícitamente el menú de texto',
   );
   assert(
-    /4 opciones|cuatro opciones/i.test(SETUP),
+    /4 options|four options/i.test(SETUP),
     'el setup no dice qué hacer cuando hay más candidatos que opciones disponibles',
   );
   assert(/AskUserQuestion/.test(SKILL), 'el SKILL.md ya no manda usar la UI nativa');
@@ -208,9 +208,9 @@ check('la skill declara su precedencia sobre otras skills de ClickUp', () => {
   // Sin esto, cuando conviven dos skills que dicen manejar tareas de ClickUp, cuál gana es
   // no-determinista. Y no son intercambiables: solo esta resuelve a qué lista pertenece el
   // directorio, así que la otra estaría inventando coordenadas.
-  assert(/[Pp]recedencia/.test(SKILL), 'el SKILL.md no declara precedencia');
+  assert(/[Pp]recedence/.test(SKILL), 'el SKILL.md no declara precedencia');
   assert(
-    /precedencia/i.test(SKILL.split('---')[1] ?? ''),
+    /precedence/i.test(SKILL.split('---')[1] ?? ''),
     'la precedencia no está en la description del frontmatter, que es lo que el modelo lee para elegir',
   );
   assert(
@@ -236,7 +236,7 @@ check('clickup_filter_tasks se invoca con list_ids (plural), nunca con list_id',
   // array: pasarle `list_id` no filtra nada, y el resultado parece válido.
   for (const [nombre, texto] of [
     ['protocol.mjs', PROTO],
-    ['tarea.md', TAREA],
+    ['task.md', TAREA],
     ['SKILL.md', SKILL],
   ]) {
     const lineas = texto.split('\n');
@@ -277,7 +277,7 @@ check('las instrucciones no traen datos reales de nadie', () => {
   ];
   for (const [nombre, texto] of [
     ['SKILL.md', SKILL],
-    ['tarea.md', TAREA],
+    ['task.md', TAREA],
     ['clickup-setup.md', SETUP],
     ['clickup-config.md', CONFIG_CMD],
     ['protocol.mjs', PROTO],
@@ -292,7 +292,7 @@ check('las instrucciones no traen datos reales de nadie', () => {
 check('cada comando declara el CLI vía {{CLI}}, sin rutas hardcodeadas', () => {
   for (const [nombre, texto] of [
     ['SKILL.md', SKILL],
-    ['tarea.md', TAREA],
+    ['task.md', TAREA],
     ['clickup-setup.md', SETUP],
     ['clickup-config.md', CONFIG_CMD],
   ]) {
@@ -310,11 +310,11 @@ console.log('\nUMBRAL DE TAREAS Y DELEGACIÓN DE LA BÚSQUEDA\n');
 // de protocol.mjs. Si divergen, `context` —que se declara con más autoridad que cualquier
 // convención genérica— contradice a la skill y el modelo obedece a la peor de las dos.
 const FRASES_DEL_UMBRAL = [
-  'El punto de partida es NO crear tarea',
-  'Tres reglas de desempate',
-  'El tamaño no manda cuando hay riesgo',
-  'Cada solicitud se evalúa sola',
-  'NO crees tarea',
+  'The starting point is NOT to create a task',
+  'Three tie-break rules',
+  'Size does not rule when there is risk',
+  'Each request is evaluated on its own',
+  'do NOT create a task',
 ];
 
 check('el umbral de tareas dice lo mismo en la skill y en el `context` renderizado', () => {
@@ -325,21 +325,26 @@ check('el umbral de tareas dice lo mismo en la skill y en el `context` renderiza
 });
 
 check('ninguna copia conserva la regla vieja de "todo cambio que se commitea amerita tarea"', () => {
-  const reglaVieja = 'Cambia código, esquema, configuración o documentación que se commitea';
-  assert(!SKILL.includes(reglaVieja), 'SKILL.md todavía trae la regla vieja');
-  assert(!PROTO.includes(reglaVieja), 'protocol.mjs todavía trae la regla vieja');
+  // La regla vieja, en las dos lenguas en que pudo haber quedado escrita.
+  for (const reglaVieja of [
+    'Cambia código, esquema, configuración o documentación que se commitea',
+    'Changes code, schema, configuration or documentation that gets committed',
+  ]) {
+    assert(!SKILL.includes(reglaVieja), 'SKILL.md todavía trae la regla vieja');
+    assert(!PROTO.includes(reglaVieja), 'protocol.mjs todavía trae la regla vieja');
+  }
 });
 
 check('la búsqueda se delega a clickup-ops sin cederle la decisión', () => {
   assert(SKILL.includes('clickup-ops'), 'la skill no menciona al agente');
   assert(PROTO.includes('clickup-ops'), 'el context renderizado no menciona al agente');
-  assert(/La decisión es tuya/.test(SKILL), 'la skill no deja claro que decide el hilo principal');
+  assert(/The decision is yours/.test(SKILL), 'la skill no deja claro que decide el hilo principal');
   assert(
-    /NO_MATCH[\s\S]{0,120}no te exime/.test(SKILL),
+    /NO_MATCH[\s\S]{0,120}does not exempt you/.test(SKILL),
     'la skill acepta un NO_MATCH del agente barato sin mirar la lista',
   );
   assert(
-    /SEARCH_FAILED[\s\S]{0,200}se PARA/.test(SKILL),
+    /SEARCH_FAILED[\s\S]{0,200}STOPS/.test(SKILL),
     'la skill no frena cuando la búsqueda delegada falla',
   );
 });

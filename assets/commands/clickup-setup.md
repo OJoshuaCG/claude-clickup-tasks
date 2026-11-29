@@ -1,384 +1,416 @@
 ---
-description: Configura (o reconfigura) este proyecto para que genere tareas en ClickUp — elige la lista destino y el modo de trabajo, o lo excluye del flujo
+description: Configures (or reconfigures) this project so it generates tasks in ClickUp — picks the destination list and the work mode, or excludes it from the flow
 ---
 
-Argumento recibido: `$ARGUMENTS`
+Argument received: `$ARGUMENTS`
 
-Configurás **este proyecto** dentro del flujo de tareas de ClickUp. Es una vez y queda: la
-respuesta se guarda en la configuración global y ninguna sesión futura vuelve a preguntar.
+You configure **this project** within the ClickUp task flow. It is done once and it sticks: the
+answer is saved in the global configuration and no future session asks again.
 
-Si el argumento es `excluir`, salteá directo al **Paso 4**.
-
----
-
-## Cómo se pregunta: con la UI nativa, NUNCA con un menú de texto
-
-**Todas las preguntas de este setup van por `AskUserQuestion`**, la herramienta de preguntas de
-Claude Code. El usuario elige con el teclado, en la sesión, como en cualquier otro flujo del
-harness.
-
-**No imprimas listas numeradas pidiendo que conteste por escrito.** Un menú en texto obliga a leer,
-tipear y acertar el número; y si el usuario contesta "la segunda" o con un nombre parcial, alguien
-tiene que adivinar a qué se refería — que es exactamente el error que este setup existe para
-evitar. La UI nativa elimina la clase entera de problema: no hay respuesta ambigua posible.
-
-Cómo usarla acá:
-
-- **Agrupá.** Acepta hasta **4 preguntas en una sola llamada**. El modo de trabajo, el rol y la
-  convención de títulos van **juntos**, no en tres idas y vueltas.
-- **Máximo 4 opciones por pregunta.** Cuando hay más candidatos que eso, ver la regla del Paso 2.4.
-- **"Otro" viene solo.** No agregues una opción "otra cosa": el harness la ofrece siempre, y ahí el
-  usuario puede escribir texto libre. Es la válvula para cualquier caso que no quepa.
-- **La `description` de cada opción dice la CONSECUENCIA**, no repite la etiqueta. "Cada trabajo es
-  una tarea suelta en la raíz de la lista" sirve; "modo tasks" no.
-- **`header` corto** (≤12 caracteres): `Lista`, `Modo`, `Rol`, `Títulos`, `Identidad`.
-
-La única excepción es un dato que no es una elección entre alternativas —el id de una tarea
-paraguas, el motivo de una exclusión— donde lo que hace falta es texto libre. Ahí preguntá
-normalmente en el chat.
+If the argument is `exclude` (or the old Spanish `excluir`, still accepted), skip straight to
+**Step 4**.
 
 ---
 
-## Paso 0 — Mirá qué hay ya configurado
+## How to ask: with the native UI, NEVER with a text menu
+
+**Every question in this setup goes through `AskUserQuestion`**, Claude Code's question tool. The
+user picks with the keyboard, in the session, as in any other harness flow.
+
+**Do not print numbered lists asking them to answer in writing.** A text menu forces them to
+read, type and get the number right; and if the user answers "the second one" or with a partial
+name, someone has to guess what they meant — which is exactly the error this setup exists to
+avoid. The native UI eliminates the whole class of problem: no ambiguous answer is possible.
+
+How to use it here:
+
+- **Group.** It accepts up to **4 questions in a single call**. The work mode, the role and the
+  title convention go **together**, not in three round trips.
+- **At most 4 options per question.** When there are more candidates than that, see the rule in
+  Step 2.4.
+- **"Other" comes on its own.** Do not add a "something else" option: the harness always offers
+  it, and there the user can type free text. It is the escape valve for any case that does not
+  fit.
+- **Each option's `description` states the CONSEQUENCE**, it does not repeat the label. "Each
+  piece of work is a standalone task at the root of the list" works; "tasks mode" does not.
+- **Short `header`** (≤12 characters): `List`, `Mode`, `Role`, `Titles`, `Identity`.
+
+The only exception is data that is not a choice between alternatives —the id of an umbrella
+task, the reason for an exclusion— where what is needed is free text. There, ask normally in the
+chat.
+
+---
+
+## Step 0 — Look at what is already configured
 
 ```bash
 {{CLI}} status
 ```
 
-Tres situaciones, y no se tratan igual:
+Three situations, and they are not handled the same way:
 
-- **Ya configurado y no excluido** → mostrale al usuario la configuración actual y **preguntale qué
-  quiere cambiar** antes de tocar nada. Reconfigurar a ciegas un proyecto que ya funciona es cómo
-  se terminan creando tareas en la lista equivocada.
-- **Excluido** → decíselo, con el motivo registrado, y preguntale si quiere **volver a activarlo**.
-  Solo seguí si dice que sí.
-- **Sin configurar** → seguí al Paso 1.
+- **Already configured and not excluded** → show the user the current configuration and **ask
+  them what they want to change** before touching anything. Blindly reconfiguring a project that
+  already works is how tasks end up being created in the wrong list.
+- **Excluded** → tell them, with the recorded reason, and ask whether they want to **reactivate
+  it**. Only continue if they say yes.
+- **Not configured** → go on to Step 1.
 
-## Paso 0.5 — Resolvé la identidad si falta
+## Step 0.5 — Resolve the identity if it is missing
 
-Si `status` dice `identidad SIN RESOLVER`, resolvela **ahora**, antes de configurar el proyecto:
-sin ella el protocolo no puede asignar y todo el punto de la herramienta se cae.
+If `status` says `identidad SIN RESOLVER` (identity unresolved), resolve it **now**, before
+configuring the project: without it the protocol cannot assign and the whole point of the tool
+falls apart.
 
 ```
 ToolSearch(query: "select:clickup_get_workspace_members,clickup_find_member_by_name")
 ```
 
-1. Buscá el miembro con el dato que dejó el instalador (`{{CLI}} identity show` lo muestra en
-   `dato del install`), o pedile al usuario su email o usuario de ClickUp.
-2. **Confirmá con `AskUserQuestion`** (`header: "Identidad"`), una opción por candidato, con el
-   email en la `description` para que se distingan. Un match por parecido de apellido **no es
-   evidencia**: los workspaces grandes tienen nombres repetidos y gente con dos cuentas, así que
-   aunque haya un solo candidato exacto **igual se confirma** — nunca se guarda un id que el
-   usuario no eligió.
+1. Search for the member with the data the installer left (`{{CLI}} identity show` shows it under
+   `dato del install`), or ask the user for their ClickUp email or username.
+2. **Confirm with `AskUserQuestion`** (`header: "Identity"`), one option per candidate, with the
+   email in the `description` so they can be told apart. A match by a similar surname **is not
+   evidence**: large workspaces have repeated names and people with two accounts, so even if
+   there is a single exact candidate **it is still confirmed** — an id the user did not choose is
+   never saved.
 
-   Preferí `clickup_find_member_by_name` con el dato del instalador antes que
-   `clickup_get_workspace_members`: el primero trae una persona, el segundo vuelca los emails de
-   todo el equipo a la conversación para encontrar uno.
-3. Con la confirmación:
+   Prefer `clickup_find_member_by_name` with the installer's data over
+   `clickup_get_workspace_members`: the former brings one person, the latter dumps the whole
+   team's emails into the conversation to find one.
+3. With the confirmation:
 
 ```bash
-{{CLI}} identity set --id <id numérico> --email <email de ClickUp> --name "<nombre>" --confirmed
+{{CLI}} identity set --id <numeric id> --email <ClickUp email> --name "<name>" --confirmed
 ```
 
-**Nunca uses `"me"`** como reemplazo, ni guardes un id que el usuario no confirmó.
+**Never use `"me"`** as a replacement, nor save an id the user did not confirm.
 
 ---
 
-## Paso 1 — Preguntá si este proyecto va a ClickUp
+## Step 1 — Ask whether this project goes to ClickUp
 
-Antes de listar nada, la pregunta de entrada, con `AskUserQuestion` (`header: "ClickUp"`):
+Before listing anything, the entry question, with `AskUserQuestion` (`header: "ClickUp"`):
 
-> **¿Querés que el trabajo de este proyecto quede registrado como tareas en ClickUp?**
+> **Do you want the work on this project to be recorded as tasks in ClickUp?**
 >
-> - **Sí, generá tareas acá** — cada implementación, fix o refactor va a tener su tarea en el
->   tablero, y no se escribe código sin reclamarla.
-> - **No, este proyecto no usa ClickUp** — queda registrado como decisión y no se vuelve a
->   preguntar nunca más en esta carpeta.
+> - **Yes, generate tasks here** — every implementation, fix or refactor will have its task on
+>   the board, and no code is written without claiming it.
+> - **No, this project does not use ClickUp** — it is recorded as a decision and it is never
+>   asked again in this folder.
 
-Si dice **no** → Paso 4 (excluir). No insistas y no lo dejes sin registrar: un "no" sin registrar
-significa que la próxima solicitud vuelve a preguntar, y eso es exactamente la molestia que hay que
-eliminar.
+If they say **no** → Step 4 (exclude). Do not insist and do not leave it unrecorded: an
+unrecorded "no" means the next request asks again, and that is exactly the annoyance that has to
+be eliminated.
 
 ---
 
-## Paso 2 — Elegí la lista destino
+## Step 2 — Pick the destination list
 
 ```
 ToolSearch(query: "select:clickup_get_workspace_hierarchy,clickup_get_list,clickup_get_folder")
 ```
 
-La jerarquía de ClickUp tiene un nivel opcional y uno obligatorio:
+ClickUp's hierarchy has one optional level and one mandatory one:
 
 ```
 Workspace
-└── Espacio
-    ├── Carpeta        ← OPCIONAL
-    │   └── Lista
-    └── Lista          ← "folderless": cuelga directo del espacio
-        └── Tarea
+└── Space
+    ├── Folder         ← OPTIONAL
+    │   └── List
+    └── List           ← "folderless": hangs directly from the space
+        └── Task
 ```
 
-**La carpeta puede no existir; la lista siempre existe.** Una tarea vive en una lista, nunca en un
-espacio ni en una carpeta. Por eso lo único que hay que preguntar es **la lista**: el espacio y la
-carpeta son el camino, no el destino.
+**The folder may not exist; the list always exists.** A task lives in a list, never in a space or
+a folder. That is why the only thing to ask is **the list**: the space and the folder are the
+path, not the destination.
 
-### 2.1 — Traé la jerarquía COMPLETA
+### 2.1 — Fetch the COMPLETE hierarchy
 
 ```
 clickup_get_workspace_hierarchy
 ```
 
-**Paginá antes de mostrar nada.** La respuesta trae `has_more` y `next_cursor`: mientras `has_more`
-sea `true`, volvé a llamar con ese cursor y acumulá. Una sola llamada no garantiza el árbol entero,
-y armar el menú sobre un árbol a medias es peor que fallar — el usuario elige entre lo que le
-mostraste sin enterarse de que faltaba la otra mitad.
+**Page before showing anything.** The response brings `has_more` and `next_cursor`: while
+`has_more` is `true`, call again with that cursor and accumulate. A single call does not
+guarantee the whole tree, and building the menu on a half tree is worse than failing — the user
+picks among what you showed them without finding out the other half was missing.
 
-Anotá también `hierarchy.root.id`: **ese es el `workspace_id`**. Es el único lugar de donde sale.
+Also note `hierarchy.root.id`: **that is the `workspace_id`**. It is the only place it comes
+from.
 
-### 2.2 — Aplaná el árbol a rutas y numerá SOLO las listas
+### 2.2 — Flatten the tree into paths and number ONLY the lists
 
-Recorré `hierarchy.root.children` y armá **una opción por cada nodo `type: "list"`**. Los espacios
-y las carpetas **nunca son opciones**: aparecen solo como contexto dentro de la etiqueta. Si lo
-único elegible es una lista, el usuario no puede elegir mal.
+Walk `hierarchy.root.children` and build **one option for each `type: "list"` node**. Spaces and
+folders **are never options**: they appear only as context inside the label. If the only
+selectable thing is a list, the user cannot pick wrong.
 
-Formato: `Espacio › Carpeta › Lista`, y `Espacio › Lista` cuando la lista no está en ninguna
-carpeta. No rellenes el hueco con `(sin carpeta)`: eso nombra una ausencia en vez de describir un
-lugar.
+Format: `Space › Folder › List`, and `Space › List` when the list is not in any folder. Do not
+fill the gap with `(no folder)`: that names an absence instead of describing a place.
 
-Preguntá con `AskUserQuestion` (`header: "Lista"`), **una opción por ruta**:
+Ask with `AskUserQuestion` (`header: "List"`), **one option per path**:
 
-> **¿En qué lista se crean las tareas de este proyecto?**
-> Las tareas se crean en la **última parte** de la ruta.
+> **Which list are this project's tasks created in?**
+> Tasks are created in the **last part** of the path.
 >
-> | Opción | Descripción |
+> | Option | Description |
 > | --- | --- |
-> | `Acme › Plataforma › Gateway` | Carpeta Plataforma. Coincide con el nombre del repo |
-> | `Acme › Facturación › List` | Carpeta Facturación |
-> | `Acme › Backlog` | Cuelga directo del espacio, sin carpeta |
+> | `Acme › Platform › Gateway` | Folder Platform. Matches the repo name |
+> | `Acme › Billing › List` | Folder Billing |
+> | `Acme › Backlog` | Hangs directly from the space, no folder |
 
-La etiqueta de cada opción es **la ruta completa**; la `description` aclara la carpeta y marca las
-coincidencias con el nombre del repo. Y esa aclaración de arriba va **siempre**: sin ella el
-usuario cree que está eligiendo un espacio.
+Each option's label is **the full path**; the `description` clarifies the folder and marks the
+matches with the repo name. And that clarification above goes **always**: without it the user
+thinks they are picking a space.
 
-### 2.4 — Cuando hay más de 4 listas
+### 2.4 — When there are more than 4 lists
 
-`AskUserQuestion` acepta **4 opciones como máximo**, y los workspaces reales tienen decenas. No
-vuelques todo ni vuelvas al menú de texto. Ordená y recortá:
+`AskUserQuestion` accepts **4 options at most**, and real workspaces have dozens. Do not dump
+everything nor go back to the text menu. Sort and trim:
 
-1. Las rutas cuyo nombre de lista o carpeta **coincide con el nombre del repo**.
-2. Las del espacio que más listas tiene, o las más específicas.
-3. Rellená hasta 3.
+1. The paths whose list or folder name **matches the repo name**.
+2. Those from the space with the most lists, or the most specific ones.
+3. Fill up to 3.
 
-Mostrá esas 3 y **decí el total en el texto de la pregunta**: *"hay 27 listas en el workspace;
-estas 3 son las que coinciden con el nombre del repo"*. La cuarta salida es **"Otro"**, que el
-harness agrega solo y donde el usuario escribe el nombre que quiera.
+Show those 3 and **state the total in the question text**: *"there are 27 lists in the
+workspace; these 3 are the ones that match the repo name"*. The fourth way out is **"Other"**,
+which the harness adds on its own and where the user types whatever name they want.
 
-Si contesta por "Otro" con un texto ambiguo, **volvé a preguntar con `AskUserQuestion`** usando
-solo las rutas que coinciden con lo que escribió. Nunca adivines cuál quiso.
+If they answer through "Other" with an ambiguous text, **ask again with `AskUserQuestion`** using
+only the paths that match what they typed. Never guess which one they meant.
 
-Reglas que no cambian:
+Rules that do not change:
 
-- **Un nombre de lista repetido no es evidencia de nada.** ClickUp llama `List` a toda lista nueva,
-  así que es normal encontrar cinco listas con el mismo nombre en el mismo espacio. La carpeta es
-  lo único que las distingue — por eso va **siempre** en la etiqueta cuando existe.
-- Si alguna ruta coincide con el nombre del repo, **marcala en su `description`**. Es una pista
-  para el usuario, no una decisión tuya: **no la elijas por tu cuenta.**
+- **A repeated list name is not evidence of anything.** ClickUp calls every new list `List`, so
+  it is normal to find five lists with the same name in the same space. The folder is the only
+  thing that tells them apart — that is why it goes **always** in the label when it exists.
+- If some path matches the repo name, **mark it in its `description`**. It is a hint for the
+  user, not a decision of yours: **do not pick it on your own.**
 
-De la ruta elegida salen los cuatro ids solos: `workspace_id` (el `root.id` del 2.1), `space_id` +
-nombre, `folder_id` + nombre **solo si la ruta tenía tres segmentos**, y `list_id` + nombre.
-**Ninguno de los cuatro hace falta preguntarlo.**
+The four ids come out of the chosen path on their own: `workspace_id` (the `root.id` from 2.1),
+`space_id` + name, `folder_id` + name **only if the path had three segments**, and `list_id` +
+name. **None of the four needs to be asked.**
 
-### Si la jerarquía vuelve vacía o sin listas
+### If the hierarchy comes back empty or without lists
 
-Pasa de verdad: `clickup_get_workspace_hierarchy` puede devolver un espacio con `children: []`.
-**No inventes un `list_id` ni entres en un bucle de reintentos.** Si ya paginaste (2.1) y aun así
-no quedó ninguna ruta, **decilo tal cual** —"la conexión de ClickUp no ve ninguna lista en este
-workspace"— y ofrecé las dos salidas reales:
+It really happens: `clickup_get_workspace_hierarchy` can return a space with `children: []`.
+**Do not invent a `list_id` nor enter a retry loop.** If you already paged (2.1) and still no
+path is left, **say it as it is** —"the ClickUp connection does not see any list in this
+workspace"— and offer the two real ways out:
 
-- que el usuario pegue la **URL o el id** de la lista, y verificalo con `clickup_get_list` antes de
-  guardarlo — un `list_id` que no resuelve deja el proyecto configurado y roto a la vez, o
-- crear una lista, **preguntando primero** el nombre y dónde: `clickup_create_list` la cuelga
-  directo del espacio, `clickup_create_list_in_folder` la mete en una carpeta.
+- that the user pastes the list's **URL or id**, and verify it with `clickup_get_list` before
+  saving it — a `list_id` that does not resolve leaves the project configured and broken at the
+  same time, or
+- create a list, **asking first** for the name and where: `clickup_create_list` hangs it directly
+  from the space, `clickup_create_list_in_folder` puts it in a folder.
 
-Si tampoco eso se puede, **cerrá el setup sin escribir nada** y explicá que sin lista el protocolo
-no puede operar. Una configuración a medias es peor que ninguna: el candado quedaría cerrado sobre
-un proyecto que no puede crear tareas.
+If that is not possible either, **close the setup without writing anything** and explain that
+without a list the protocol cannot operate. A half-done configuration is worse than none: the
+lock would be closed on a project that cannot create tasks.
 
-### Y capturá los estados REALES de la lista
+### And capture the list's REAL statuses
 
-**Este paso no es opcional y es el que más silenciosamente rompe todo si se saltea.** El protocolo
-escribe `status: "in progress"`, `status: "complete"`, etc. Si el espacio llama a sus estados de
-otra forma —`En progreso`, `Done`, `Blocked`— **cada `clickup_update_task` va a fallar**, y el
-síntoma se ve como "el protocolo no hizo nada".
+**This step is not optional and it is the one that most silently breaks everything if it is
+skipped.** The protocol writes `status: "in progress"`, `status: "complete"`, etc. If the space
+names its statuses differently —`En progreso`, `Done`, `Blocked`— **every `clickup_update_task`
+will fail**, and the symptom looks like "the protocol did nothing".
 
 ```
-clickup_get_list  list_id:"<la lista elegida>"
+clickup_get_list  list_id:"<the chosen list>"
 ```
 
-Devuelve `statuses[]` con el `status` (el nombre exacto) y su `type`:
+Returns `statuses[]` with the `status` (the exact name) and its `type`:
 
-| `type` | Qué significa |
+| `type` | What it means |
 | --- | --- |
-| `open` | La tarea está abierta. Suele ser el "libre" |
-| `custom` | Estado intermedio |
-| `done` | Cierra la tarea en la UI, **pero ClickUp NO le estampa `date_closed`** |
-| `closed` | Cierra la tarea **y sí** recibe `date_closed` |
+| `open` | The task is open. Usually the "free" one |
+| `custom` | Intermediate status |
+| `done` | Closes the task in the UI, **but ClickUp does NOT stamp `date_closed` on it** |
+| `closed` | Closes the task **and does** receive `date_closed` |
 
-Mapeá los cinco roles del protocolo contra esos nombres. Si hay uno que coincide literalmente
-(`to do`, `in progress`, `on hold`, `update required`, `complete`), usalo sin preguntar. Si no
-coincide, **mostrale la lista al usuario y que él elija cuál cumple cada rol**:
+Map the protocol's five roles against those names. If one matches literally (`to do`,
+`in progress`, `on hold`, `update required`, `complete`), use it without asking. If it does not
+match, **show the user the list and let them pick which one fulfils each role**:
 
-| Rol | Qué tiene que ser |
+| Role | What it has to be |
 | --- | --- |
-| `todo` | Libre, nadie la tomó |
-| `in_progress` | Lo que **reserva** la tarea |
-| `on_hold` | Detenida / trabada / a medias |
-| `handoff` | Solo si hay handoff: "un lado terminó, falta el otro" |
-| `done` | Cerrada del todo. **Preferí uno de `type: closed`** sobre uno de `type: done`, porque el de tipo `closed` es el único que recibe `date_closed` |
+| `todo` | Free, nobody took it |
+| `in_progress` | What **reserves** the task |
+| `on_hold` | Stopped / stuck / half-done |
+| `handoff` | Only if there is handoff: "one side finished, the other is missing" |
+| `done` | Fully closed. **Prefer one of `type: closed`** over one of `type: done`, because the `closed` type is the only one that receives `date_closed` |
 
-Los estados que sobren **no se mapean**: quedan como "sin significado declarado en este flujo", y
-el protocolo va a decir que se pregunte antes de asumir. No les inventes un significado.
+Leftover statuses **are not mapped**: they stay as "no declared meaning in this flow", and the
+protocol will say to ask before assuming. Do not invent a meaning for them.
 
 ---
 
-## Paso 3 — Modo, rol, títulos y tiempo: UNA sola llamada
+## Step 3 — Mode, role, titles and time: ONE single call
 
-Estas cuatro decisiones se preguntan **juntas**, en una única `AskUserQuestion` con cuatro
-preguntas —el máximo que acepta la herramienta—. Son independientes entre sí y ninguna depende de
-la respuesta de la otra, así que partirlas en cuatro idas y vueltas es fricción sin ganancia.
+These four decisions are asked **together**, in a single `AskUserQuestion` with four questions
+—the maximum the tool accepts—. They are independent of each other and none depends on the
+answer to another, so splitting them into four round trips is friction with no gain.
 
-**Pregunta 1 — `header: "Modo"`.** Es la que cambia cómo se ve el tablero:
+**Question 1 — `header: "Mode"`.** It is the one that changes how the board looks:
 
-> **¿Cómo genera tareas este proyecto?**
+> **How does this project generate tasks?**
 >
-> - **Varias tareas normales** (`tasks`) — cada trabajo es una tarea suelta en la raíz de la lista.
->   Conviene en proyectos de larga vida, con trabajo variado y un tablero compartido con más gente.
-> - **Una tarea principal con subtareas** (`umbrella`) — hay una tarea paraguas y cada trabajo es
->   una subtarea suya. Conviene cuando el proyecto es una iniciativa acotada que querés ver como
->   una sola unidad. **Necesita el id de una tarea paraguas que ya exista en ClickUp.**
+> - **Several normal tasks** (`tasks`) — each piece of work is a standalone task at the root of
+>   the list. Suits long-lived projects, with varied work and a board shared with more people.
+> - **One main task with subtasks** (`umbrella`) — there is an umbrella task and each piece of
+>   work is a subtask of it. Suits a project that is a bounded initiative you want to see as a
+>   single unit. **It needs the id of an umbrella task that already exists in ClickUp.**
 
-**Pregunta 2 — `header: "Rol"`.** Decide la dirección de las entregas, y saltearla produce tareas
-que esperan a nadie:
+**Question 2 — `header: "Role"`.** It decides the direction of deliveries, and skipping it
+produces tasks that wait for nobody:
 
-> **¿Qué hace este proyecto en la cadena de entrega?**
+> **What does this project do in the delivery chain?**
 >
-> - **Fullstack** — hace las dos puntas, no entrega trabajo a otro repositorio. **El caso más
->   simple, y el default.**
-> - **Backend** — entrega trabajo que otro proyecto consume (API, servicio, motor).
-> - **Frontend** — consume lo que el backend deja listo (SPA, app, interfaz).
+> - **Fullstack** — does both ends, does not deliver work to another repository. **The simplest
+>   case, and the default.**
+> - **Backend** — delivers work another project consumes (API, service, engine).
+> - **Frontend** — consumes what the backend leaves ready (SPA, app, interface).
 
-**Pregunta 3 — `header: "Títulos"`.**
+**Question 3 — `header: "Titles"`.**
 
-> **¿Cómo se nombran las tareas?**
+> **How are tasks named?**
 >
-> - **Descriptivos libres** — el título dice qué se hizo. **Default.**
-> - **Con prefijo de ID** (`T-260827-atorres-slug`) — hace el anti-duplicados más fuerte, porque
->   compara por id en vez de por texto. **Solo tiene sentido si tu equipo ya lo usa**: meter un
->   esquema nuevo entre las tareas de los demás es cambiarles la convención sin avisarles.
+> - **Free descriptive** — the title says what was done. **Default.**
+> - **With an ID prefix** (`T-260827-atorres-slug`) — makes the anti-duplicate check stronger,
+>   because it compares by id instead of by text. **It only makes sense if your team already uses
+>   it**: slipping a new scheme in among everyone else's tasks is changing their convention
+>   without telling them.
 
-**Pregunta 4 — `header: "Tiempo"`.**
+**Question 4 — `header: "Time"`.**
 
-> **¿Se registra en ClickUp el tiempo trabajado?**
+> **Is worked time recorded in ClickUp?**
 >
-> - **No** — no se toca el cronómetro. **Default.**
-> - **Sí, con el cronómetro** — el reloj arranca al reclamar la tarea y para antes de cerrarla, y
->   `release` no deja soltar el claim con el reloj corriendo.
+> - **No** — the timer is not touched. **Default.**
+> - **Yes, with the timer** — the clock starts when claiming the task and stops before closing
+>   it, and `release` does not let you release the claim with the clock running.
 
-**El default es "no" a propósito.** Encenderlo escribe entradas de tiempo en un tablero
-compartido, que en muchos equipos son las horas que se facturan. Una herramienta que empieza a
-cargar horas que nadie pidió se desinstala esa misma tarde.
+**The default is "no" on purpose.** Turning it on writes time entries on a shared board, which on
+many teams are the hours that get billed. A tool that starts logging hours nobody asked for gets
+uninstalled that same afternoon.
 
-### Las preguntas de seguimiento
+### Step 3.5 — Language and audience: ONE call with two questions
 
-Van **después**, y solo si la respuesta anterior las hace necesarias. Ninguna se adelanta.
+Right after, another `AskUserQuestion` with these two questions together. They define how
+EVERYTHING written in ClickUp is worded: titles, descriptions and comments.
 
-**Si eligió `umbrella`:** pedile el id de la tarea paraguas —esto es texto libre, no una elección—
-y **verificalo** antes de guardar:
+1. `header: "Language"` — **What language are tasks and comments written in, in ClickUp?**
+   - *English (default)* — `--language en`
+   - *Español* — `--language es`
+   - If they answer through "Other", accept a language code (`pt-BR`, `fr`…) and use it as is.
+2. `header: "Audience"` — **Who reads this project's tasks in ClickUp?**
+   - *Both audiences (recommended)* — a plain-language summary at the top that anyone
+     understands, and a "Technical detail" section below for the development team.
+     `--audience both`
+   - *Non-technical people* — administration, management or clients: plain language only, what
+     is happening, who it affects and what state it is in. `--audience plain`
+   - *Development team only* — direct technical description. `--audience technical`
+
+The title is **always** in plain language, whatever they pick: it is what is seen on the board.
+The comment markers (`START`, `END`…) are never translated.
+
+### The follow-up questions
+
+They come **afterwards**, and only if the previous answer makes them necessary. None is asked
+ahead of time.
+
+**If they chose `umbrella`:** ask for the umbrella task's id —this is free text, not a choice—
+and **verify it** before saving:
 
 ```
 clickup_get_task  task_id:"<id>"
 ```
 
-Si el id no existe, o está en otra lista que la elegida, **decíselo y no lo guardes**: un paraguas
-mal apuntado hace que todas las subtareas caigan en otro lado.
+If the id does not exist, or it is in a list other than the chosen one, **tell them and do not
+save it**: a wrongly pointed umbrella makes all the subtasks land somewhere else.
 
-**Si eligió `backend` o `frontend`:** una `AskUserQuestion` más (`header: "Contraparte"`) con los
-proyectos ya registrados como opciones, más "ninguno":
+**If they chose `backend` or `frontend`:** one more `AskUserQuestion`
+(`header: "Counterpart"`) with the already registered projects as options, plus "none":
 
-> **¿Hay otro proyecto que sea su contraparte?**
+> **Is there another project that is its counterpart?**
 
-**Si eligió registrar tiempo:** verificá **de quién es el token del conector**, ahora y no después.
-Las herramientas de tiempo del MCP no reciben a quién se le carga la hora: el reloj corre siempre
-a nombre del dueño del token OAuth. Si ese no es el usuario, todo su tiempo se le carga a otra
-persona sin que nada falle.
+**If they chose to track time:** verify **whose token the connector's is**, now and not later.
+The MCP time tools do not take who the hour is charged to: the clock always runs in the name of
+the owner of the OAuth token. If that is not the user, all their time is charged to another
+person without anything failing.
 
 ```
-1. clickup_resolve_assignees(["me"])   → el id del DUEÑO DEL TOKEN
+1. clickup_resolve_assignees(["me"])   → the id of the TOKEN OWNER
 ```
 ```bash
-2. {{CLI}} timer verify --user-id <ese id>
+2. {{CLI}} timer verify --user-id <that id>
 ```
 
-Si el comando **falla**, el token es de otra cuenta: decíselo al usuario con todas las letras —el
-cronómetro queda desactivado y hay que conectar su propia cuenta de ClickUp en claude.ai, o cargar
-las horas desde la app—. **Guardá igual el resto del setup**: el proyecto queda configurado y el
-cronómetro simplemente no se ofrece hasta que se resuelva.
+If the command **fails**, the token belongs to another account: tell the user in so many words
+—the timer stays disabled and they have to connect their own ClickUp account on claude.ai, or
+log the hours from the app—. **Save the rest of the setup anyway**: the project stays configured
+and the timer is simply not offered until it is resolved.
 
-Con eso el protocolo se deriva solo:
+With that, the protocol derives itself:
 
-| Rol | Contraparte | Al cerrar | Bandeja de entrada |
+| Role | Counterpart | When closing | Inbox |
 | --- | --- | --- | --- |
-| `fullstack` | — | siempre cierra | sus propias tareas |
-| `backend` | sí | puede dejar en el estado de handoff si toca el contrato | el backlog + pedidos en `on hold` |
-| `backend` | **no** | **siempre cierra** | el backlog |
-| `frontend` | sí o no | siempre cierra: es el final de la cadena | **el estado de handoff**, no `to do` |
+| `fullstack` | — | always closes | its own tasks |
+| `backend` | yes | can leave it in the handoff status if it touches the contract | the backlog + requests in `on hold` |
+| `backend` | **no** | **always closes** | the backlog |
+| `frontend` | yes or no | always closes: it is the end of the chain | **the handoff status**, not `to do` |
 
-**La fila que importa es la tercera.** Un `backend` sin contraparte registrada que parkea una tarea
-en el estado de handoff la deja esperando a **nadie**: no hay quien mire ese filtro, y la tarea
-parece entregada. Por eso, sin contraparte, ese estado no se usa.
+**The row that matters is the third one.** A `backend` with no registered counterpart that parks
+a task in the handoff status leaves it waiting for **nobody**: there is no one watching that
+filter, and the task looks delivered. That is why, without a counterpart, that status is not
+used.
 
-**Un `frontend` puede pedirle trabajo al backend exista o no su repositorio**, dejando una tarea en
-`on hold` con el pedido escrito. El pedido es a una persona, no a un repositorio: una tarea con el
-pedido adentro la encuentra cualquiera, no hace falta que nadie vigile un filtro.
+**A `frontend` can ask the backend for work whether or not its repository exists**, by leaving a
+task in `on hold` with the request written down. The request is to a person, not to a
+repository: a task with the request inside can be found by anyone, nobody needs to watch a
+filter.
 
-Si la contraparte todavía no está registrada, **anotala igual**: el comando avisa que falta y
-funciona cuando la registres.
+If the counterpart is not registered yet, **record it anyway**: the command warns that it is
+missing and works once you register it.
 
 ---
 
-## Paso 4 — Guardá la respuesta
+## Step 4 — Save the answer
 
-**Si va a usar ClickUp:**
+**If they are going to use ClickUp:**
 
 ```bash
 {{CLI}} project set \
   --mode tasks|umbrella \
-  --name "<nombre del proyecto>" \
+  --name "<project name>" \
   --workspace-id <id> \
-  --space-id <id> --space-name "<nombre>" \
-  [--folder-id <id> --folder-name "<nombre>"] \
-  --list-id <id> --list-name "<nombre>" \
+  --space-id <id> --space-name "<name>" \
+  [--folder-id <id> --folder-name "<name>"] \
+  --list-id <id> --list-name "<name>" \
   [--umbrella-task-id <id>] \
   --role backend|frontend|fullstack \
-  [--counterpart <ruta del proyecto contraparte>] \
+  [--counterpart <path of the counterpart project>] \
   [--naming prefixed] \
-  --status-todo "<nombre real>" \
-  --status-in-progress "<nombre real>" \
-  --status-on-hold "<nombre real>" \
-  [--status-handoff "<nombre real>"] \
-  --status-done "<nombre real>" \
-  --available-statuses "<todos|los|estados|de|la|lista>"
+  --status-todo "<real name>" \
+  --status-in-progress "<real name>" \
+  --status-on-hold "<real name>" \
+  [--status-handoff "<real name>"] \
+  --status-done "<real name>" \
+  --available-statuses "<all|the|statuses|of|the|list>" \
+  --language <en|es|code> \
+  --audience both|plain|technical
 ```
 
-Los corchetes marcan lo opcional: **`--folder-id` / `--folder-name` van solo si la ruta que eligió
-el usuario tenía tres segmentos.** Una lista folderless no tiene carpeta, y pasar la del vecino
-haría que `status` describa un lugar que no existe.
+The brackets mark what is optional: **`--folder-id` / `--folder-name` go only if the path the
+user picked had three segments.** A folderless list has no folder, and passing the neighbour's
+would make `status` describe a place that does not exist.
 
-`--available-statuses` valida los otros cinco: si mapeaste un estado que no existe en la lista, el
-comando **falla ahí** en vez de dejarte descubrirlo en el primer update que no anda.
+`--available-statuses` validates the other five: if you mapped a status that does not exist in
+the list, the command **fails there** instead of letting you discover it on the first update that
+does not work.
 
-**Overrides por proyecto** (opcionales). Solo pasalos si este proyecto necesita algo distinto del
-default global — un flag omitido sigue heredando el global, que es lo que querés casi siempre:
+**Per-project overrides** (optional). Only pass them if this project needs something different
+from the global default — an omitted flag keeps inheriting the global one, which is what you want
+almost always:
 
 ```
 --end-date-field description|due_date|custom_field
@@ -389,62 +421,65 @@ default global — un flag omitido sigue heredando el global, que es lo que quer
 --track-time true|false
 ```
 
-`--track-time` es la respuesta de la pregunta 4, y va **por proyecto**: en un mismo equipo conviven
-el repo del cliente que se factura por hora y la herramienta interna donde registrar tiempo es
-puro ruido.
+`--track-time` is the answer to question 4, and it goes **per project**: on the same team the
+client repo that is billed by the hour coexists with the internal tool where tracking time is
+pure noise.
 
-El que más importa es `--end-date-field`. **Si el equipo ya usa `due_date` como fecha de fin en
-ese tablero, pasalo explícitamente**; y si lo usa como **fecha límite**, no lo pases — escribir ahí
-borra el vencimiento que puso otra persona, en silencio. Ante la duda, preguntale al usuario cómo
-usa su equipo ese campo antes de decidir.
+The one that matters most is `--end-date-field`. **If the team already uses `due_date` as the end
+date on that board, pass it explicitly**; and if they use it as a **deadline**, do not pass it —
+writing there deletes the due date someone else set, silently. When in doubt, ask the user how
+their team uses that field before deciding.
 
-**Si NO va a usar ClickUp:**
+**If they are NOT going to use ClickUp:**
 
 ```bash
-{{CLI}} project exclude --reason "<lo que dijo el usuario>"
+{{CLI}} project exclude --reason "<what the user said>"
 ```
 
-El motivo importa: en seis meses, "excluido" sin motivo es indistinguible de un olvido.
+The reason matters: in six months, "excluded" with no reason is indistinguishable from an
+oversight.
 
 ---
 
-## Paso 5 — Verificá y mostrale el resultado
+## Step 5 — Verify and show them the result
 
 ```bash
 {{CLI}} context
 ```
 
-Leelo vos y confirmale al usuario, en dos o tres líneas: dónde se van a crear las tareas, con qué
-modo, a quién se asignan, y que el candado de escritura ya está activo en esta carpeta.
+Read it yourself and confirm to the user, in two or three lines: where tasks will be created,
+with what mode, who they are assigned to, and that the write lock is already active in this
+folder.
 
-**Si `context` marca algo como faltante, decilo** en vez de dejarlo pasar.
+**If `context` marks something as missing, say so** instead of letting it slide.
 
 ---
 
-## Paso 6 — Opcional: dejá una nota en el `CLAUDE.md` del proyecto
+## Step 6 — Optional: leave a note in the project's `CLAUDE.md`
 
-Preguntale al usuario si quiere una nota en el `CLAUDE.md` del proyecto. **No es necesaria** —el
-protocolo funciona por hooks globales, sin tocar el repo— pero sirve para que cualquier persona que
-abra el repo sepa que hay un flujo de tareas.
+Ask the user whether they want a note in the project's `CLAUDE.md`. **It is not necessary** —the
+protocol works through global hooks, without touching the repo— but it helps anyone who opens the
+repo know there is a task flow.
 
-**Si dice que sí:** insertá **solo** este bloque, tal cual, sin reescribir ni reordenar nada de lo
-que ya está en el archivo. Si el archivo no existe, creálo con el bloque. Si el bloque ya está
-(buscá los marcadores), **actualizá lo que hay entre marcadores** y no agregues un segundo.
+**If they say yes:** insert **only** this block, as is, without rewriting or reordering anything
+that is already in the file. If the file does not exist, create it with the block. If the block
+is already there (look for the markers), **update what is between the markers** and do not add a
+second one.
 
 ```markdown
 <!-- clickup-flow:start -->
-## Tareas en ClickUp
+## ClickUp tasks
 
-El trabajo de este proyecto se registra como tareas en ClickUp. Antes de implementar, arreglar o
-refactorizar algo, corré `/tarea <descripción>` — valida contra el tablero que nadie más lo esté
-haciendo, y reclama la tarea antes de la primera línea de código.
+Work on this project is recorded as tasks in ClickUp. Before implementing, fixing or refactoring
+something, run `/task <description>` — it validates against the board that nobody else is doing
+it, and claims the task before the first line of code.
 
-Un hook cancela las escrituras si no hay tarea reclamada ni exención declarada. Si te frena, o
-reclamás la tarea o declarás la exención con su motivo: no lo rodees.
+A hook cancels writes if there is no claimed task and no declared exemption. If it stops you,
+either claim the task or declare the exemption with its reason: do not work around it.
 
-Responder preguntas, leer código o investigar **no** requiere tarea.
+Answering questions, reading code or investigating does **not** require a task.
 <!-- clickup-flow:end -->
 ```
 
-**Nunca borres ni reescribas contenido existente del `CLAUDE.md`.** Se agrega al final, o se
-actualiza entre marcadores. Nada más.
+**Never delete or rewrite existing content of the `CLAUDE.md`.** It is appended at the end, or
+updated between markers. Nothing else.
