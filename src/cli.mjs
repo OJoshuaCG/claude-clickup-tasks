@@ -30,12 +30,18 @@ import {
   cliInvocation,
 } from './lib/paths.mjs';
 import { detectBashWrites } from './lib/bash-writes.mjs';
+
+// How to invoke this CLI in messages a person or the model will copy. `clickup-flow` alone is
+// not on PATH, so naming it in a message sends people to a command that does not exist.
+const CLI_SHOW = cliInvocation();
 import {
   MODES,
   ROLES,
   roleBehaviour,
   formatListPath,
   OVERRIDABLE,
+  AUDIENCES,
+  isLanguageCode,
   STATUS_ROLES,
   loadConfig,
   saveConfig,
@@ -222,7 +228,7 @@ async function cmdSessionStart() {
     say(
       '[clickup-flow] La configuración global no se pudo leer (JSON inválido en ' +
         `${configPath()}). El protocolo de tareas queda DESACTIVADO en esta sesión; ` +
-        'corré `clickup-flow doctor` para verlo.',
+        'corré `' + CLI_SHOW + ' doctor` para verlo.',
     );
     return 0;
   }
@@ -273,7 +279,7 @@ async function cmdSessionStart() {
     lines.push(
       'FALTA RESOLVER LA IDENTIDAD DE CLICKUP: no asignes tareas hasta hacerlo. Buscá el miembro ' +
         `con clickup_get_workspace_members${ctx.identity.pending_query ? ` (dato del install: "${ctx.identity.pending_query}")` : ''}, ` +
-        'confirmalo CON EL USUARIO y guardalo con `clickup-flow identity set --id <id> --confirmed`.',
+        'confirmalo CON EL USUARIO y guardalo con `' + CLI_SHOW + ' identity set --id <id> --confirmed`.',
     );
   }
 
@@ -291,6 +297,17 @@ async function cmdSessionStart() {
     );
   }
 
+  // Entregas de claude-github-prs (PRs abiertos o mezclados) que todavía no se reflejaron en
+  // ClickUp. Solo aparece si esa herramienta está instalada y dejó algo pendiente.
+  const deliveries = ctx.deliveries;
+  if (deliveries) {
+    lines.push(
+      `ENTREGAS DE GITHUB SIN REFLEJAR: ${deliveries.count} tarea(s) en ${deliveries.deliveries} ` +
+        `entrega(s) de ${deliveries.repo}. Corré \`${ctx.cli} context\` (sección "Entregas de ` +
+        'GitHub") y actualizá cada tarea en ClickUp antes de seguir.',
+    );
+  }
+
   if (ctx.claims.length === 1) {
     const c = ctx.claims[0];
     lines.push(
@@ -299,7 +316,7 @@ async function cmdSessionStart() {
         // cuyo título no reconoce contra el tablero. Sin esta línea, deducir "estado viejo" y
         // soltarlo es un paso razonable — y produce el incidente que esto viene a evitar.
         (claimNameMismatch(c) ? `En ClickUp se llama "${c.clickup_name}". ` : '') +
-        `Al terminar, /tarea fin ${c.task_id}.`,
+        `Al terminar, /task fin ${c.task_id}.`,
     );
   } else if (ctx.claims.length > 1) {
     // Con varias activas, el dato que hay que dar no es cuáles hay: es que hace falta el id.
@@ -307,7 +324,7 @@ async function cmdSessionStart() {
     lines.push(
       `${ctx.claims.length} TAREAS EN CURSO a la vez (conviven, ninguna bloquea a la otra): ` +
         ctx.claims.map((c) => `${c.task_id} — ${c.title ?? 's/título'}`).join(' · ') +
-        '. Al cerrar o comentar, NOMBRÁ EL ID: /tarea fin <id>. Sin id no se elige ninguna, ' +
+        '. Al cerrar o comentar, NOMBRÁ EL ID: /task fin <id>. Sin id no se elige ninguna, ' +
         'a propósito.',
     );
   } else if (ctx.exemption.active) {
@@ -332,7 +349,7 @@ async function cmdSessionStart() {
   } else {
     lines.push(
       'Ninguna tarea reclamada. Antes de implementar, arreglar o refactorizar algo, corré ' +
-        '`clickup-flow context` y seguí el protocolo. Responder preguntas o leer código no ' +
+        '`' + CLI_SHOW + ' context` y seguí el protocolo. Responder preguntas o leer código no ' +
         'requiere tarea.',
     );
   }
@@ -594,13 +611,13 @@ async function cmdGuard() {
       'Elegí UNO de los dos caminos:',
       '',
       'A) EL TRABAJO AMERITA TAREA',
-      '   1. Corré `clickup-flow context` para tener las coordenadas y las reglas de este proyecto.',
+      '   1. Corré `' + CLI_SHOW + ' context` para tener las coordenadas y las reglas de este proyecto.',
       `   2. BUSCÁ en ClickUp antes de crear nada — en ${formatListPath(p)}: lo abierto`,
       '      sin límite de fecha, lo cerrado de la ventana configurada, y búsqueda por texto con',
       '      varios términos.',
       '   3. Si ya existe y está `in progress` o `complete` → PARÁ y avisale al usuario que ese',
       '      trabajo ya está tomado o ya se hizo. No sigas sin su confirmación.',
-      '   4. Si corresponde tomarla: `in progress` + comentario INICIO, y registrá el claim:',
+      '   4. Si corresponde tomarla: `in progress` + comentario START, y registrá el claim:',
       '',
       '        clickup-flow claim --task-id <id> --title "<título>"',
       '',
@@ -1317,7 +1334,7 @@ function cmdContext(args) {
   const { config, ok, error } = loadConfig();
   if (!ok) {
     say(`# clickup-flow — configuración ilegible\n\n${configPath()}\n\n${error}`);
-    say('\nCorré `clickup-flow doctor`, o reinstalá la herramienta.');
+    say('\nCorré `' + CLI_SHOW + ' doctor`, o reinstalá la herramienta.');
     return 1;
   }
   const ctx = buildContext(config, cwd, sessionIdFrom());
@@ -1445,7 +1462,7 @@ function requireRegistered(config, cwd, what) {
   if (!entry) {
     err(
       `Este proyecto no está configurado, así que no hay nada que ${what}.\n` +
-        'Corré `/clickup-setup` (dentro de Claude Code) o `clickup-flow project set …`.',
+        'Corré `/clickup-setup` (dentro de Claude Code) o `' + CLI_SHOW + ' project set …`.',
     );
     return null;
   }
@@ -1470,7 +1487,7 @@ function requireRegistered(config, cwd, what) {
     err(
       `Este proyecto se vio antes, pero nadie decidió todavía si lleva tareas en ClickUp, así que ` +
         `no hay nada que ${what}.\n` +
-        'Decidilo: `/clickup-setup` para configurarlo, o `clickup-flow project exclude` si no va.',
+        'Decidilo: `/clickup-setup` para configurarlo, o `' + CLI_SHOW + ' project exclude` si no va.',
     );
     return null;
   }
@@ -1481,7 +1498,7 @@ function cmdClaim(args) {
   const cwd = canonicalProjectKey(args.cwd || process.cwd());
   const { config, ok } = loadConfig();
   if (!ok) {
-    err('config ilegible — corré `clickup-flow doctor`');
+    err('config ilegible — corré `' + CLI_SHOW + ' doctor`');
     return 1;
   }
   if (!requireRegistered(config, cwd, 'reclamar')) return 1;
@@ -1552,7 +1569,7 @@ function cmdClaim(args) {
           '',
           'Y planteale al usuario las tres salidas del protocolo — no es la misma tarea (creá una',
           'nueva y vinculala), sí es la misma y la hace igual (sumate a los asignados y dejá un',
-          'comentario TRABAJO EN PARALELO), o no la hace. Decide el usuario, no vos.',
+          'comentario PARALLEL WORK), o no la hace. Decide el usuario, no vos.',
           '',
           `Si decide seguir igual:  ${cliInvocation(config)} claim --task-id ${taskId} --force`,
           '',
@@ -1566,7 +1583,7 @@ function cmdClaim(args) {
     }
     if (previo && deOtro && args.force) {
       say(`⚠ Tomando por --force una tarea que tenía OTRA sesión: ${previo.title ?? 's/título'}.`);
-      say('  Dejá el comentario TRABAJO EN PARALELO en ClickUp, o la otra persona lo descubre en el merge.');
+      say('  Dejá el comentario PARALLEL WORK en ClickUp, o la otra persona lo descubre en el merge.');
     } else if (previo && deOtro) {
       say(`⚠ Esta tarea la tenía otra sesión (${previo.git_email ?? 's/email'}), sin señales por más de ${horas}h.`);
       say('  Se toma igual. Si esa persona sigue en esto, coordinalo antes de escribir.');
@@ -1763,7 +1780,7 @@ function cmdRelease(args) {
     say('');
     say('⚠ Se soltó SIN verificar, y no por culpa tuya: el hook `PostToolUse` que registra las');
     say('  mutaciones de ClickUp nunca corrió en esta instalación, así que no hay con qué');
-    say('  verificar. Revisá `clickup-flow doctor` — el matcher probablemente no coincide con el');
+    say('  verificar. Revisá `' + CLI_SHOW + ' doctor` — el matcher probablemente no coincide con el');
     say('  nombre de las herramientas de tu conector.');
     // Qué sigue abierto se dice en TODAS las salidas de `release`, no solo en la normal. Soltar
     // una de dos y no enterarse de que la otra sigue viva es justo el descuido a evitar.
@@ -1872,7 +1889,7 @@ function cmdTimer(args) {
   const cwd = canonicalProjectKey(args.cwd || process.cwd());
   const { config, ok } = loadConfig();
   if (!ok) {
-    err('config ilegible — corré `clickup-flow doctor`');
+    err('config ilegible — corré `' + CLI_SHOW + ' doctor`');
     return 1;
   }
   const sub = String(args._[0] ?? 'status');
@@ -1949,7 +1966,7 @@ function cmdExempt(args) {
   const cwd = canonicalProjectKey(args.cwd || process.cwd());
   const { config, ok } = loadConfig();
   if (!ok) {
-    err('config ilegible — corré `clickup-flow doctor`');
+    err('config ilegible — corré `' + CLI_SHOW + ' doctor`');
     return 1;
   }
   if (args.clear) {
@@ -1995,7 +2012,7 @@ function cmdIdentity(args) {
   const sub = args._[0] ?? 'show';
   const { config, ok } = loadConfig();
   if (!ok) {
-    err('config ilegible — corré `clickup-flow doctor`');
+    err('config ilegible — corré `' + CLI_SHOW + ' doctor`');
     return 1;
   }
 
@@ -2454,6 +2471,8 @@ function cmdProject(args) {
       end_date_field: 'end-date-field',
       search_window_days: 'search-window-days',
       track_time: 'track-time',
+      language: 'language',
+      audience: 'audience',
     };
     for (const key of OVERRIDABLE) {
       const raw = args[flagFor[key]];
@@ -2465,6 +2484,18 @@ function cmdProject(args) {
           return 1;
         }
         overrides[key] = value;
+      } else if (key === 'language') {
+        if (!isLanguageCode(raw)) {
+          err(`--language: un código de idioma como en, es o pt-BR. Llegó "${raw}".`);
+          return 1;
+        }
+        overrides[key] = String(raw).trim();
+      } else if (key === 'audience') {
+        if (!AUDIENCES.includes(String(raw))) {
+          err(`--audience: ${AUDIENCES.join(' | ')}. Llegó "${raw}".`);
+          return 1;
+        }
+        overrides[key] = String(raw);
       } else if (key === 'search_window_days') {
         const n = Number(raw);
         // 0 es válido y significa "sin límite": buscar todo el historial de cerradas.
@@ -2720,6 +2751,14 @@ function cmdConfig(args) {
       err('end_date_field: description | due_date | custom_field');
       return 1;
     }
+    if (field === 'language' && !isLanguageCode(next)) {
+      err(`defaults.language: un código de idioma como en, es o pt-BR. Llegó "${next}".`);
+      return 1;
+    }
+    if (field === 'audience' && !AUDIENCES.includes(next)) {
+      err(`defaults.audience: ${AUDIENCES.join(' | ')}. Llegó "${next}".`);
+      return 1;
+    }
     config.defaults[field] = next;
     saveConfig(config);
     say(`defaults.${field} = ${JSON.stringify(next)}`);
@@ -2801,7 +2840,7 @@ function cmdDoctor(args = { _: [] }) {
             if (!ctx.timeTracking.ok) {
               // No es un problema de la instalación sino una verificación pendiente: el
               // cronómetro simplemente no se ofrece. Warning, no problem.
-              lines.push('                el cronómetro no se usa hasta `clickup-flow timer verify`');
+              lines.push('                el cronómetro no se usa hasta `' + CLI_SHOW + ' timer verify`');
               warnings++;
             }
             if (!salud.everSeen) {
@@ -2908,7 +2947,7 @@ function cmdDoctor(args = { _: [] }) {
     const equipo = Object.keys(config.team ?? {}).length;
     if (equipo === 0) {
       lines.push('equipo          vacío — hoy no lo consume nada, así que no falta para nada');
-      lines.push('                (las colisiones se detectan por el email del comentario `INICIO`)');
+      lines.push('                (las colisiones se detectan por el email del comentario `START`)');
     } else {
       const sinConfirmar = Object.values(config.team).filter((m) => !m?.confirmed).length;
       lines.push(
@@ -3058,7 +3097,7 @@ function err(msg) {
   process.stderr.write(`${msg}\n`);
 }
 
-const USAGE = `clickup-flow — protocolo de tareas de ClickUp para Claude Code
+const USAGE = `' + CLI_SHOW + ' — protocolo de tareas de ClickUp para Claude Code
 
 Uso: clickup-flow <comando> [opciones]
 
@@ -3188,7 +3227,7 @@ main()
       err(
         `[clickup-flow] El hook \`${cmd}\` falló internamente: ${message}. ` +
           'El protocolo de tareas NO se aplicó en esta llamada — si esto se repite, corré ' +
-          '`clickup-flow doctor`.',
+          '`' + CLI_SHOW + ' doctor`.',
       );
       process.exit(0);
     }

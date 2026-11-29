@@ -21,7 +21,7 @@ Rules:
 4. If ClickUp does not answer, say so plainly. Never report "no duplicates" when the search
    failed.
 5. Return ALL candidates you found, not just a verdict. The caller decides by meaning. In
-   Spanish, at most 25 lines, one line per candidate task:
+   English, at most 25 lines, one line per candidate task:
    `<task name> | <status> | <assignee> | <url>`
    then `PASSES: a=ok|failed b=ok|failed c=ok|failed` and a final line
    `VERDICT: DUPLICATE_LIKELY | NO_MATCH | SEARCH_FAILED`.

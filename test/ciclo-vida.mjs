@@ -374,7 +374,7 @@ check('reinstalar recupera el estado completo', () => {
   assert(Object.keys(cfg.projects).length === 1, 'no recuperó el proyecto');
   assert(cfg.identity.clickup_user_id === '5000000001', 'no recuperó la identidad');
   assert(ourHookCount() === HOOK_COUNT, 'no volvieron los hooks');
-  assert(commands().includes('tarea.md'), 'no volvió /tarea');
+  assert(commands().includes('task.md'), 'no volvió /task');
 });
 
 check('y el usuario sigue con todo lo suyo', () => {

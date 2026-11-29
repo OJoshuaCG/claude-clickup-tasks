@@ -1,456 +1,478 @@
 ---
 name: clickup-task-flow
-description: Protocolo de gestión de tareas en ClickUp vía MCP, con el destino RESUELTO POR PROYECTO desde el registro global de la máquina. Decidir si un trabajo amerita tarea, validar que nadie más la esté haciendo antes de empezar, crear o reclamar la tarea, asignarla al usuario correcto, fijar fechas y prioridad, comentar el avance y cerrarla. Usar SIEMPRE antes de empezar cualquier implementación, fix, migración o refactor, y otra vez al terminarlo. También al preguntar qué hay pendiente, en qué estado está algo, o quién está trabajando en qué. ESTA skill tiene precedencia sobre cualquier otra que ofrezca crear, actualizar, comentar o cerrar tareas de ClickUp sin resolver primero el proyecto: es la única que sabe a qué lista pertenece este directorio.
+description: ClickUp task management protocol via MCP, with the destination RESOLVED PER PROJECT from the machine's global registry. Decide whether a piece of work deserves a task, validate that nobody else is doing it before starting, create or claim the task, assign it to the right user, set dates and priority, comment on progress and close it. Use ALWAYS before starting any implementation, fix, migration or refactor, and again when it is finished. Also when asking what is pending, what state something is in, or who is working on what. THIS skill takes precedence over any other skill that offers to create, update, comment on or close ClickUp tasks without first resolving the project: it is the only one that knows which list this directory belongs to.
 ---
 
-# Gestión de tareas en ClickUp
+# ClickUp task management
 
-Este protocolo existe para **dos personas no trabajen lo mismo en paralelo**, y para que quede
-registro de por qué se tocó cada cosa. En un tablero compartido, un cambio sin rastro no es
-desprolijidad: es trabajo que alguien va a rehacer, o un incidente que nadie puede reconstruir
-después.
+This protocol exists so that **two people do not work on the same thing in parallel**, and so that
+there is a record of why each thing was touched. On a shared board, a change with no trace is not
+sloppiness: it is work someone is going to redo, or an incident nobody can reconstruct
+afterwards.
 
-## Paso 1 (siempre, y antes que nada): traé el contexto del proyecto
+## Step 1 (always, and before anything else): fetch the project context
 
 ```bash
 {{CLI}} context
 ```
 
-**No sigas de memoria.** Ese comando imprime, para el directorio en el que estás:
+**Do not go from memory.** That command prints, for the directory you are in:
 
-- Las coordenadas reales (workspace, espacio, carpeta, lista, y si hay tarea paraguas).
-- El **modo**: varias tareas normales, o una tarea principal con subtareas.
-- **A qué id numérico se asignan las tareas** — el dato que más se equivoca.
-- Qué campos usa este proyecto (fechas, prioridades) y **dónde va la fecha de fin**.
-- Si hay una tarea reclamada ahora mismo, o una exención vigente.
+- The real coordinates (workspace, space, folder, list, and whether there is an umbrella task).
+- The **mode**: several normal tasks, or one main task with subtasks.
+- **Which numeric id tasks are assigned to** — the piece of data most often gotten wrong.
+- Which fields this project uses (dates, priorities) and **where the end date goes**.
+- Whether there is a task claimed right now, or an active exemption.
 
-Cada proyecto puede tener reglas distintas y **las de `context` ganan** sobre cualquier convención
-de ClickUp que tengas cargada de otro lado. Si el output dice que el proyecto está **excluido**,
-no gestionás tareas acá: seguí trabajando normalmente y no le preguntes al usuario si quiere
-configurarlo, porque ya respondió que no.
+Each project can have different rules and **the ones from `context` win** over any ClickUp
+convention you may have loaded from elsewhere. If the output says the project is **excluded**,
+you do not manage tasks here: keep working normally and do not ask the user whether they want to
+configure it, because they already said no.
 
-Si dice que el proyecto **no está configurado**, ofrecele `/clickup-setup` y **no inventes
-coordenadas**. Crear tareas en el espacio equivocado de un tablero compartido es mucho más difícil
-de deshacer que preguntar.
+If it says the project is **not configured**, offer `/clickup-setup` and **do not invent
+coordinates**. Creating tasks in the wrong space of a shared board is much harder to undo than
+asking.
 
-## Las herramientas de ClickUp son deferred
+## The ClickUp tools are deferred
 
-Antes de invocarlas hay que traer su esquema:
+Before invoking them you have to fetch their schema:
 
 ```
 ToolSearch(query: "select:clickup_filter_tasks,clickup_search,clickup_get_task,clickup_get_task_comments,clickup_create_task,clickup_update_task,clickup_create_comment,clickup_resolve_assignees,clickup_get_workspace_members")
 ```
 
-Y solo si `context` dice que este proyecto **registra tiempo**, además:
+And only if `context` says this project **tracks time**, also:
 
 ```
 ToolSearch(query: "select:clickup_start_time_tracking,clickup_stop_time_tracking,clickup_get_current_time_entry,clickup_add_time_entry")
 ```
 
-## Si ClickUp no responde, se PARA. No se asume que está libre
+## If ClickUp does not answer, everything STOPS. Nobody assumes it is free
 
-El conector MCP es **por cuenta de cada persona**, no del repositorio: que funcione en una máquina
-no dice nada de las demás.
+The MCP connector is **per person's account**, not per repository: that it works on one machine
+says nothing about the others.
 
-Si **cualquier** llamada falla —conector desconectado, `Needs authentication`, timeout, error del
-servidor— el protocolo **falla cerrado**:
+If **any** call fails —connector disconnected, `Needs authentication`, timeout, server error— the
+protocol **fails closed**:
 
-1. **PARÁ.** No escribas código.
-2. Decile al usuario, textualmente, que **no se pudo validar contra ClickUp** y que por lo tanto
-   **no se sabe si alguien más está haciendo ese trabajo**.
-3. Sugerí `claude mcp list` y reconectar desde *Settings → Connectors* en claude.ai.
-4. Seguir sin validar es una decisión **del usuario, explícita**. Si te la da, dejá dicho en el
-   resumen final que el trabajo se hizo **sin validación de colisiones**.
+1. **STOP.** Do not write code.
+2. Tell the user, verbatim, that **it could not be validated against ClickUp** and that therefore
+   **nobody knows whether someone else is doing that work**.
+3. Suggest `claude mcp list` and reconnecting from *Settings → Connectors* on claude.ai.
+4. Continuing without validation is **the user's decision, and an explicit one**. If they give it,
+   state in the final summary that the work was done **without collision validation**.
 
-**Nunca interpretes un error del conector como "no hay tarea, está libre".** Un agente que no
-puede consultar y avanza igual produce exactamente el trabajo duplicado que este protocolo existe
-para evitar — y encima con la falsa confianza de haber chequeado.
+**Never interpret a connector error as "there is no task, it is free".** An agent that cannot
+query and moves ahead anyway produces exactly the duplicated work this protocol exists to
+prevent — and on top of that with the false confidence of having checked.
 
-## Paso 0 — ¿Esto amerita una tarea?
+## Step 0 — Does this deserve a task?
 
-**No todo lo que se hace va al tablero.** Crear una tarea por consulta llena de ruido un tablero
-compartido; no crearla para un cambio real deja el cambio sin rastro.
+**Not everything that gets done goes on the board.** Creating a task per question fills a shared
+board with noise; not creating one for a real change leaves the change without a trace.
 
-La prueba, en una línea:
+The test, in one line:
 
-> **¿Alguien más del equipo necesitaría saber que esto pasó?**
+> **Would anyone else on the team need to know this happened?**
 
-**El punto de partida es NO crear tarea.** La tarea es la excepción y tiene que ganársela: un
-cambio pequeño no la amerita aunque toque código que se commitea. Para crearla tienen que
-cumplirse **al menos una** de las condiciones de la columna izquierda.
+**The starting point is NOT to create a task.** The task is the exception and has to earn it: a
+small change does not deserve one even if it touches code that gets committed. To create it,
+**at least one** of the conditions in the left column has to be met.
 
-| Amerita tarea (basta UNA) | NO amerita tarea (aunque toque código) |
+| Deserves a task (ONE is enough) | Does NOT deserve a task (even if it touches code) |
 | --- | --- |
-| Toca **2 o más archivos** de módulos distintos | Cambia **un solo archivo** y pocas líneas: una línea, un valor, un typo, un import |
-| Agrega o cambia **comportamiento, contrato o API** que otro consume | Un fix **pequeño y acotado** que no cambia contratos ni comportamiento visible a otros |
-| Cambia **esquema, migración, configuración compartida** o dependencias. *Compartida* = versionada y consumida por otros servicios o personas, o que cambia cómo se despliega o se comporta en producción | Comentarios, formato, renombres locales, ajustes de estilo, typos o correcciones menores de documentación |
-| Toca **dinero, autenticación o permisos**, sea cual sea el tamaño | Responder una pregunta, explicar código, leer para entender |
-| Es un fix de algo **reportado o roto en producción** y no es trivial | Investigar o diagnosticar **sin** terminar en un cambio |
-| Va a **quedar a medias** o a cruzar varias sesiones | Ajustes del entorno local, o un cambio dentro de un trabajo ya reclamado |
+| Touches **2 or more files** in different modules | Changes **a single file** and few lines: one line, a value, a typo, an import |
+| Adds or changes **behaviour, a contract or an API** that someone else consumes | A **small, contained** fix that does not change contracts or behaviour visible to others |
+| Changes **schema, migration, shared configuration** or dependencies. *Shared* = versioned and consumed by other services or people, or it changes how something is deployed or behaves in production | Comments, formatting, local renames, style tweaks, typos or minor documentation fixes |
+| Touches **money, authentication or permissions**, whatever the size | Answering a question, explaining code, reading to understand |
+| It is a fix for something **reported or broken in production** and it is not trivial | Investigating or diagnosing **without** ending in a change |
+| It is going to **be left half-done** or span several sessions | Local environment tweaks, or a change inside work that is already claimed |
 
-Tres reglas de desempate:
+Three tie-break rules:
 
-- **El tamaño no manda cuando hay riesgo.** Una línea que cambia un monto, un permiso o un
-  contrato SÍ amerita tarea. Una línea que corrige un typo NO.
-- **La columna derecha gana sobre "2 o más archivos" cuando el cambio es puramente de estilo,
-  formato, comentarios o documentación menor.** Cinco archivos con ajustes de estilo no
-  cruzan el umbral; basta que uno cambie comportamiento, contrato o configuración compartida
-  para que el conjunto sí lo cruce.
-- **Cada solicitud se evalúa sola.** Que el usuario pida varios cambios pequeños seguidos no
-  los convierte en una tarea: no se crea una tarea por cada pedido, y tampoco una "paraguas"
-  para justificar el conjunto. Solo se crea si el **conjunto** cruza el umbral de arriba.
+- **Size does not rule when there is risk.** A line that changes an amount, a permission or a
+  contract DOES deserve a task. A line that fixes a typo does NOT.
+- **The right column wins over "2 or more files" when the change is purely style,
+  formatting, comments or minor documentation.** Five files with style tweaks do not
+  cross the threshold; it is enough for one of them to change behaviour, a contract or shared
+  configuration for the whole set to cross it.
+- **Each request is evaluated on its own.** The user asking for several small changes in a row
+  does not turn them into a task: you do not create one task per request, nor an "umbrella" one
+  to justify the set. A task is created only if the **set** crosses the threshold above.
 
-**Si el diagnóstico termina en un cambio que cruza el umbral, ahí sí amerita** — y la tarea se
-crea con la fecha en que el usuario lo pidió, no con la de cuando terminaste de investigar.
+**If the diagnosis ends in a change that crosses the threshold, then it does deserve one** — and
+the task is created with the date the user asked for it, not the date you finished investigating.
 
-**Ante la duda sobre un cambio pequeño, NO crees tarea**: declará la exención con un motivo
-concreto y avanzá. Preguntale al usuario solo si el cambio está *genuinamente* en el borde del
-umbral (por ejemplo, un solo archivo pero con efecto sobre un contrato). Una tarea de más es
-ruido en un tablero compartido; un cambio chico sin tarea se sigue rastreando en el commit.
+**When in doubt about a small change, do NOT create a task**: declare the exemption with a
+concrete reason and move on. Ask the user only if the change is *genuinely* on the edge of the
+threshold (for example, a single file but with an effect on a contract). One task too many is
+noise on a shared board; a small change without a task is still traceable in the commit.
 
-Si decidís que **no** amerita y vas a escribir código igual, declaralo por escrito o el candado te
-va a frenar:
+If you decide it does **not** deserve one and you are going to write code anyway, declare it in
+writing or the lock will stop you:
 
 ```bash
-{{CLI}} exempt --reason "<motivo concreto>"
+{{CLI}} exempt --reason "<concrete reason>"
 ```
 
-La exención cubre **ese motivo y esta sesión**, y nada más. Dos límites:
+The exemption covers **that reason and this session**, and nothing else. Two limits:
 
-- **No la hereda la sesión siguiente.** Si arrancás una sesión y hay una exención vigente que
-  declaró otra, leé el motivo y comparalo con lo que te acaban de pedir. Si es lo mismo,
-  re-declarala con el motivo actual. Si es otra cosa —y casi siempre lo es— reclamá tarea. Un
-  permiso emitido para un trabajo no vale para el que viene después.
-- **Vence sola** a los 30 minutos (`--hours N` para un caso largo y explícito, con techo de 8h).
-  Una exención olvidada desactivaría el candado para siempre y en silencio, que es justo el modo
-  de fallo que el candado existe para evitar.
+- **The next session does not inherit it.** If you start a session and there is an active
+  exemption that another one declared, read the reason and compare it with what you were just
+  asked to do. If it is the same, re-declare it with the current reason. If it is something
+  else —and it almost always is— claim a task. A permission issued for one piece of work is not
+  valid for the one that comes after.
+- **It expires on its own** after 30 minutes (`--hours N` for a long, explicit case, capped at
+  8h). A forgotten exemption would disable the lock forever and silently, which is exactly the
+  failure mode the lock exists to prevent.
 
-Cuando el mensaje del candado te muestre un motivo, **el motivo es la pregunta, no el permiso**:
-"¿lo que estoy por hacer es esto?". Si la respuesta es no, la exención no te cubre.
+When the lock's message shows you a reason, **the reason is the question, not the permission**:
+"is what I am about to do this?". If the answer is no, the exemption does not cover you.
 
-Y **no es un atajo para saltearse la búsqueda** — usarla para eso es exactamente lo que produce
-duplicados.
+And **it is not a shortcut to skip the search** — using it for that is exactly what produces
+duplicates.
 
-## Identidad: son DOS cosas distintas y conviene tenerlo claro
+## Identity: these are TWO different things and it pays to be clear about it
 
-| Para qué | Qué se usa |
+| What for | What is used |
 | --- | --- |
-| **Escribir en los comentarios** (detectar colisiones) | El **email de git** (`git config user.email`) |
-| **Asignar la tarea** | El **id numérico** de ClickUp que imprime `context` |
+| **Writing in the comments** (detecting collisions) | The **git email** (`git config user.email`) |
+| **Assigning the task** | The ClickUp **numeric id** that `context` prints |
 
-**La identidad de los comentarios es el email y nada más.** No se usa `user.name`: un mismo email
-suele tener varios nombres en el historial de un repo (`Ana T.`, `atorres`, `ana-torres`, …), así que
-incluirlo haría que la misma persona trabajando desde dos máquinas se viera como dos y el
-protocolo la interrumpiría contra sí misma.
+**The identity in the comments is the email and nothing else.** `user.name` is not used: the
+same email usually has several names in a repo's history (`Ana T.`, `atorres`, `ana-torres`, …),
+so including it would make the same person working from two machines look like two people, and
+the protocol would interrupt them against themselves.
 
-**Va escrito DENTRO del texto del comentario.** Todos los comentarios se publican con la cuenta
-del token del MCP, sin importar quién ejecute, así que el campo "autor" de ClickUp es **inútil
-para detectar colisiones**.
+**It goes written INSIDE the comment text.** All comments are posted with the account of the MCP
+token, no matter who runs them, so ClickUp's "author" field is **useless for detecting
+collisions**.
 
-### 🛑 `"me"` está PROHIBIDO como assignee
+### 🛑 `"me"` is FORBIDDEN as an assignee
 
-`clickup_resolve_assignees(["me"])` devuelve **el dueño del token de la integración**, no la
-persona que está ejecutando. En un equipo eso le asigna **todas** las tareas a la misma persona.
-Es un error que no falla, no avisa, y se descubre semanas después cuando alguien filtra el tablero
-por asignado.
+`clickup_resolve_assignees(["me"])` returns **the owner of the integration's token**, not the
+person who is running. On a team that assigns **all** tasks to the same person. It is an error
+that does not fail, does not warn, and is discovered weeks later when someone filters the board
+by assignee.
 
-El id correcto lo imprime `context`. **Si `context` dice que la identidad no está resuelta, no
-asignes nada**: resolvela primero con `clickup_get_workspace_members` o
-`clickup_find_member_by_name`, **mostrale los candidatos al usuario, esperá que confirme uno**, y
-recién entonces:
-
-```bash
-{{CLI}} identity set --id <id numérico> --email <email de ClickUp> --name "<nombre>" --confirmed
-```
-
-**Un match por parecido de apellido no es evidencia de nada.** El email de git y el de ClickUp
-pueden no parecerse: es normal que la cuenta del tablero esté en un dominio corporativo y los
-commits vengan de un gmail. Con esa distancia, "se parece" no alcanza.
-
-Para asignarle trabajo a **otra** persona hace falta su mapeo, con el mismo criterio:
+The correct id is printed by `context`. **If `context` says the identity is not resolved, do not
+assign anything**: resolve it first with `clickup_get_workspace_members` or
+`clickup_find_member_by_name`, **show the candidates to the user, wait for them to confirm one**,
+and only then:
 
 ```bash
-{{CLI}} team add --git-email <email git> --clickup-id <id> --name "<nombre>" --confirmed
+{{CLI}} identity set --id <numeric id> --email <ClickUp email> --name "<name>" --confirmed
 ```
 
-Sin `--confirmed`, la entrada queda marcada como deducida y **no se asigna con ella sin preguntar**.
+**A match by a similar surname is not evidence of anything.** The git email and the ClickUp one
+may look nothing alike: it is normal for the board account to be on a corporate domain and the
+commits to come from a gmail. With that distance, "looks similar" is not enough.
 
-## El cronómetro: solo si el proyecto lo pide, y solo si las horas son tuyas
+To assign work to **another** person you need their mapping, with the same criterion:
 
-Algunos proyectos registran el tiempo trabajado. `context` te dice si este es uno de ellos e
-imprime las llamadas exactas; si no lo dice, **no arranques ningún cronómetro**.
+```bash
+{{CLI}} team add --git-email <git email> --clickup-id <id> --name "<name>" --confirmed
+```
 
-Y hay un límite de la API que hay que entender antes de tocarlo:
+Without `--confirmed`, the entry is marked as inferred and **nobody is assigned with it without
+asking**.
 
-> **Las herramientas de tiempo no reciben a quién se le carga la hora.**
-> `clickup_start_time_tracking` y `clickup_add_time_entry` registran **siempre a nombre del dueño
-> del token OAuth**, no de quien ejecuta.
+## The timer: only if the project asks for it, and only if the hours are yours
 
-Es el mismo agujero que hace que `"me"` esté prohibido para asignar, pero sobre horas — y las
-horas, en muchos equipos, son lo que se factura. Si el token no es el tuyo, cada hora que
-registres se le carga a otra persona: la llamada no falla, no avisa, y se descubre semanas
-después mirando un reporte.
+Some projects track worked time. `context` tells you whether this is one of them and prints the
+exact calls; if it does not say so, **do not start any timer**.
 
-Por eso el cronómetro **no arranca hasta que se verifique de quién es el token**, una sola vez. Y
-esto no depende de que vos te acuerdes: un hook `PreToolUse` **cancela** la llamada. Si te frena,
-no busques cómo rodearlo — no hay parámetro que arregle esto.
+And there is an API limit you have to understand before touching it:
+
+> **The time tools do not take who the hour is charged to.**
+> `clickup_start_time_tracking` and `clickup_add_time_entry` always record **in the name of the
+> owner of the OAuth token**, not of whoever runs them.
+
+It is the same hole that makes `"me"` forbidden for assigning, but over hours — and hours, on
+many teams, are what gets billed. If the token is not yours, every hour you record is charged to
+someone else: the call does not fail, does not warn, and it is discovered weeks later looking at
+a report.
+
+That is why the timer **does not start until it is verified whose token it is**, once. And this
+does not depend on you remembering: a `PreToolUse` hook **cancels** the call. If it stops you, do
+not look for a way around it — there is no parameter that fixes this.
 
 ```
-1. clickup_resolve_assignees(["me"])   → el id del DUEÑO DEL TOKEN
+1. clickup_resolve_assignees(["me"])   → the id of the TOKEN OWNER
 ```
 ```bash
-2. {{CLI}} timer verify --user-id <ese id>
+2. {{CLI}} timer verify --user-id <that id>
 ```
 
-Si no coincide con tu id, el cronómetro queda desactivado a propósito y hay que **decírselo al
-usuario**: para registrar tiempo tiene que conectar su propia cuenta de ClickUp en claude.ai, o
-cargar las horas desde la app.
+If it does not match your id, the timer stays disabled on purpose and you have to **tell the
+user**: to track time they have to connect their own ClickUp account on claude.ai, or log the
+hours from the app.
 
-Con la atribución verificada, el reloj **sigue al claim**: arranca cuando reclamás y para antes de
-cerrar. Tres reglas que no cambian:
+With attribution verified, the clock **follows the claim**: it starts when you claim and stops
+before closing. Three rules that do not change:
 
-- **Un solo reloj corriendo por persona.** Arrancar uno con otro andando **falla**. No reintentes:
-  preguntá, porque parar el anterior cierra la entrada de tiempo de otro trabajo.
-- **Se para ANTES de cerrar la tarea**, no después. Por eso `{{CLI}} release` se niega a soltar el
-  claim con el reloj corriendo **sobre esa misma tarea**: un cronómetro olvidado sobre una tarea ya
-  cerrada suma horas toda la noche y nadie las corrige. El reloj de OTRA tarea activa no traba el
-  cierre — es trabajo en curso, y pedirte que lo interrumpas para cerrar otra cosa sería absurdo.
-- **Si te retirás a mitad, el reloj se para igual.** `on hold` con el reloj andando es la misma
-  trampa, disimulada por días.
+- **Only one clock running per person.** Starting one with another running **fails**. Do not
+  retry: ask, because stopping the previous one closes the time entry of another piece of work.
+- **It stops BEFORE closing the task**, not after. That is why `{{CLI}} release` refuses to
+  release the claim with the clock running **on that same task**: a timer forgotten on an
+  already-closed task adds hours all night and nobody corrects them. The clock of ANOTHER active
+  task does not block the close — it is work in progress, and asking you to interrupt it to close
+  something else would be absurd.
+- **If you withdraw halfway, the clock stops all the same.** `on hold` with the clock running is
+  the same trap, disguised for days.
 
-Para tiempo trabajado fuera de una sesión, no inventes un arranque retroactivo: `clickup_add_time_entry`
-con `start` + `duration`.
+For time worked outside a session, do not invent a retroactive start: `clickup_add_time_entry`
+with `start` + `duration`.
 
-## Paso 2 — Buscar ANTES de crear, siempre
+## Step 2 — Search BEFORE creating, always
 
-`context` imprime las tres pasadas con la lista y la ventana ya resueltas. Lo que no cambia nunca:
+`context` prints the three passes with the list and the window already resolved. What never
+changes:
 
-- **`include_closed` viene apagado por defecto.** Sin encenderlo, una tarea ya `complete` no
-  aparece y se crea un duplicado exacto.
-- **`date_closed_from` devuelve SOLO tareas cerradas.** Nunca va en la búsqueda principal: haría
-  desaparecer todo lo que está `to do`, `in progress`, `on hold` y `update required` — justo el
-  trabajo que importa.
-- **Lo que está esperando a alguien no se acota por fecha.** Un handoff de hace tres meses sigue
-  siendo un handoff pendiente.
-- **Probá varios términos**: el módulo, el síntoma y el nombre técnico. Una tarea que dice "los
-  mensajes se guardan sin su contenido" no aparece buscando `text_content`.
-- **Paginá** hasta el final (`has_more` / `next_cursor`).
-- **Compará por significado**, no por coincidencia literal de título.
+- **`include_closed` is off by default.** Without turning it on, a task that is already
+  `complete` does not show up and an exact duplicate gets created.
+- **`date_closed_from` returns ONLY closed tasks.** It never goes in the main search: it would
+  make everything that is `to do`, `in progress`, `on hold` and `update required` disappear —
+  exactly the work that matters.
+- **What is waiting on someone is not bounded by date.** A handoff from three months ago is still
+  a pending handoff.
+- **Try several terms**: the module, the symptom and the technical name. A task that says
+  "messages are saved without their content" does not show up searching for `text_content`.
+- **Page** to the end (`has_more` / `next_cursor`).
+- **Compare by meaning**, not by literal title match.
 
-### Delegá la recolección a `clickup-ops` (si existe el agente)
+### Delegate the gathering to `clickup-ops` (if the agent exists)
 
-Las tres pasadas generan mucho texto de resultados que no hace falta cargar en este contexto.
-Si el agente `clickup-ops` está disponible, lanzalo con un encargo corto y NO hagas la búsqueda
-vos mismo:
+The three passes generate a lot of result text that does not need to be loaded into this
+context. If the `clickup-ops` agent is available, launch it with a short brief and do NOT do the
+search yourself:
 
-- Pasale: el id de la lista (de `context`), la ventana de cerrados, 3 a 5 términos (módulo,
-  síntoma, nombre técnico) y una frase con el trabajo a chequear.
-- Pedile que devuelva **todos los candidatos** (abiertos sin límite de fecha + cerrados de la
-  ventana + coincidencias por texto), no un veredicto.
-- **La decisión es tuya, no suya.** Comparás los candidatos por significado y resolvés
-  duplicado / nueva / sobre una existente. Un `NO_MATCH` de Haiku no te exime de mirar la lista.
-- Si devuelve `SEARCH_FAILED` o el agente no existe: buscá vos mismo, con las tres pasadas.
-  Si ClickUp tampoco responde, se PARA (regla de arriba). No asumas que está libre.
-- El agente solo lee. Crear, reclamar, comentar y cerrar siguen siendo de este hilo.
+- Give it: the list id (from `context`), the closed window, 3 to 5 terms (module, symptom,
+  technical name) and one sentence with the work to check.
+- Ask it to return **all candidates** (open ones with no date limit + closed ones in the window +
+  text matches), not a verdict.
+- **The decision is yours, not its.** You compare the candidates by meaning and decide
+  duplicate / new / on top of an existing one. A `NO_MATCH` from Haiku does not exempt you from
+  looking at the list.
+- If it returns `SEARCH_FAILED` or the agent does not exist: search yourself, with the three
+  passes. If ClickUp does not answer either, everything STOPS (rule above). Do not assume it is
+  free.
+- The agent only reads. Creating, claiming, commenting and closing still belong to this thread.
 
-### ¿Tarea nueva, o va sobre una que ya existe?
+### New task, or does it go on one that already exists?
 
-**No se decide por tamaño** — nadie estima igual. Se decide con una prueba verificable:
+**It is not decided by size** — nobody estimates the same way. It is decided with a verifiable
+test:
 
-> **¿El trabajo nuevo se puede describir sin cambiar el objetivo declarado de la tarea original?**
+> **Can the new work be described without changing the declared goal of the original task?**
 
-**Sí → va sobre la misma tarea. No → tarea nueva, vinculada a la original.**
+**Yes → it goes on the same task. No → new task, linked to the original.**
 
-| Situación | Qué se hace |
+| Situation | What is done |
 | --- | --- |
-| **Fix** de algo que la tarea entregó mal, y sigue abierta | **Misma tarea** + comentario del fix |
-| **Fix** de algo `complete` **hace poco** (ver la ventana en `context`) | **Misma tarea: se REABRE** a `in progress` con comentario `REAPERTURA` |
-| **Fix** de algo `complete` de **hace mucho** | **No se reabre.** Tarea nueva, vinculada |
-| **Feature** que extiende la tarea sin cambiar su objetivo | **Misma tarea**, se actualiza la descripción |
-| **Feature** que cambia el objetivo, o toca módulos que la original no tocaba | **Tarea nueva, vinculada** |
-| Alguien quiere **rehacer** desde cero algo ya `complete` | **Tarea nueva, vinculada.** No es un fix: es trabajo distinto sobre el mismo terreno |
+| **Fix** for something the task delivered wrong, and it is still open | **Same task** + a comment about the fix |
+| **Fix** for something `complete` **recently** (see the window in `context`) | **Same task: it is REOPENED** to `in progress` with a `REOPENED` comment |
+| **Fix** for something `complete` **a long time ago** | **It is not reopened.** New task, linked |
+| **Feature** that extends the task without changing its goal | **Same task**, the description is updated |
+| **Feature** that changes the goal, or touches modules the original did not touch | **New task, linked** |
+| Someone wants to **redo** from scratch something already `complete` | **New task, linked.** It is not a fix: it is different work on the same ground |
 
-Por qué no se reabre lo viejo: una tarea de hace meses arrastra un hilo de comentarios que ya no
-describe el estado del código, y el `FIN` original —que alguien va a leer como el resumen de lo
-entregado— pasa a describir algo que ya no es. La vinculación conserva la historia sin resucitar
-el hilo.
+Why the old one is not reopened: a task from months ago drags a thread of comments that no
+longer describes the state of the code, and the original `END` —which someone is going to read as
+the summary of what was delivered— comes to describe something that no longer is. Linking keeps
+the history without resurrecting the thread.
 
-Cuando corresponde tarea nueva, la relación se registra:
+When a new task is warranted, the relationship is recorded:
 
 ```
-clickup_add_task_link  task_id:"<la nueva>"  links_to:"<la original>"
+clickup_add_task_link  task_id:"<the new one>"  links_to:"<the original>"
 ```
 
-**Ante la duda, preguntá antes de crear nada.** El humano tiene contexto que el protocolo no.
+**When in doubt, ask before creating anything.** The human has context the protocol does not.
 
-## Un estado del tablero NO le veta el trabajo al usuario
+## A board status does NOT veto the user's work
 
-Esto vale para todo el protocolo y es fácil de exagerar en la dirección equivocada.
+This applies to the whole protocol and it is easy to overdo in the wrong direction.
 
-Cuando encontrás que el trabajo **ya está tomado o ya se hizo**, eso **no cancela nada**. La
-herramienta existe para que nadie duplique **por accidente**, no para negar trabajo por un estado
-en un tablero. Y el usuario suele tener el contexto que falta: sabe que la otra persona no está,
-sabe que es urgente, o sabe que en realidad es otra tarea que se parece.
+When you find that the work is **already taken or already done**, that **cancels nothing**. The
+tool exists so that nobody duplicates **by accident**, not to deny work because of a status on a
+board. And the user usually has the missing context: they know the other person is away, they
+know it is urgent, or they know it is actually a different task that looks similar.
 
-**La regla:**
+**The rule:**
 
-1. **Se plantea UNA vez**, con la información completa: quién la tiene, desde cuándo, con qué rol,
-   y el resumen del `FIN` si estaba cerrada. "Alguien la tiene" no es información.
-2. **Se ofrecen las tres salidas**, explícitamente: *no es la misma tarea* (tarea nueva vinculada —
-   el caso más frecuente), *sí es la misma y la hago igual*, o *no la hago*.
-3. **Decide el usuario, y se cumple.** Si elige seguir, se sigue.
-4. **No se vuelve a plantear.** Repetir la advertencia cada turno es lo que hace que la gente deje
-   de leerla.
+1. **It is raised ONCE**, with the complete information: who has it, since when, with what role,
+   and the summary of the `END` if it was closed. "Someone has it" is not information.
+2. **The three ways out are offered**, explicitly: *it is not the same task* (new linked task —
+   the most frequent case), *it is the same and I will do it anyway*, or *I will not do it*.
+3. **The user decides, and it is carried out.** If they choose to continue, you continue.
+4. **It is not raised again.** Repeating the warning every turn is what makes people stop
+   reading it.
 
-Lo único que **no** es opcional cuando el usuario elige seguir sobre una tarea ajena: sumarse a los
-asignados y dejar un comentario `TRABAJO EN PARALELO` con `notify_all: true`. Es lo que evita que
-la otra persona descubra el trabajo duplicado en el merge. `context` trae el formato exacto.
+The only thing that is **not** optional when the user chooses to continue on someone else's task:
+adding yourself to the assignees and leaving a `PARALLEL WORK` comment with `notify_all: true`.
+That is what keeps the other person from discovering the duplicated work at merge time. `context`
+brings the exact format.
 
-## Paso 3 — Reclamar, antes de la primera línea de código
+## Step 3 — Claim, before the first line of code
 
-`context` imprime la llamada exacta. Las dos reglas que se rompen solas si no tenés cuidado:
+`context` prints the exact call. The two rules that break on their own if you are not careful:
 
-**1. `assignees` recibe la lista COMPLETA y no tiene `add`/`rem`.** Mandar solo tu id sobre una
-tarea que ya tenía dos asignados **borra a esas dos personas**, en silencio y sin aviso. Siempre:
-`clickup_get_task` → unión → `clickup_update_task`. Y **nadie saca a nadie**, ni al cerrar ni al
-reabrir.
+**1. `assignees` takes the COMPLETE list and has no `add`/`rem`.** Sending only your id on a task
+that already had two assignees **removes those two people**, silently and without warning.
+Always: `clickup_get_task` → union → `clickup_update_task`. And **nobody removes anybody**, not
+when closing and not when reopening.
 
-**2. Re-verificá que ganaste la carrera, TAMBIÉN al tomar una tarea que ya existía.** Dos personas
-pueden ver la misma tarea en `to do` con segundos de diferencia y ponerla las dos en
-`in progress`: el segundo update **no falla** —el estado ya era ese— así que sin esta verificación
-el caso más común del tablero es justo el que queda sin detectar.
+**2. Re-verify that you won the race, ALSO when taking a task that already existed.** Two people
+can see the same task in `to do` seconds apart and both put it in `in progress`: the second
+update **does not fail** —the status was already that— so without this check the most common case
+on the board is exactly the one that goes undetected.
 
-Después de publicar tu `INICIO` y antes de escribir una línea: leé los comentarios, buscá un
-`INICIO` de **otro email** sin `FIN` ni `on hold` posterior, y **gana el más antiguo** (si empatan,
-el `id` de comentario menor). **Si perdiste: PARÁ**, dejá un comentario de `RETIRO`, **no toques el
-estado** (la tarea es del otro), soltá el claim e informale al usuario quién la tiene.
+After posting your `START` and before writing a line: read the comments, look for a `START` from
+**another email** with no later `END` or `on hold`, and **the oldest one wins** (if they tie, the
+lower comment `id`). **If you lost: STOP**, leave a `WITHDRAWN` comment, **do not touch the
+status** (the task is the other person's), release the claim and tell the user who has it. When
+reading other people's comments, the old Spanish markers (`INICIO`, `FIN`, `RETIRO`,
+`REAPERTURA`, `BLOQUEADO`, `TRABAJO EN PARALELO`) are still recognised as equivalents of `START`,
+`END`, `WITHDRAWN`, `REOPENED`, `BLOCKED` and `PARALLEL WORK`.
 
-Si ganaste, registrá el claim — es lo que desbloquea la escritura:
+If you won, register the claim — it is what unlocks writing:
 
 ```bash
-{{CLI}} claim --task-id <id> --title "<título>" [--role backend|frontend]
+{{CLI}} claim --task-id <id> --title "<title>" [--role backend|frontend]
 ```
 
-La misma lógica vale al **crear**: la ventana entre buscar y crear no se puede cerrar (ClickUp no
-tiene "crear si no existe" atómico), solo se puede detectar. Volvé a buscar después de crear.
+The same logic applies when **creating**: the window between searching and creating cannot be
+closed (ClickUp has no atomic "create if not exists"), it can only be detected. Search again
+after creating.
 
-## Paso 4 — Cerrar
+## Step 4 — Close
 
-`context` imprime la bifurcación y **dónde va la fecha de fin en este proyecto** (no es igual en
-todos, y escribirla en el campo equivocado borra datos de otra gente). Al terminar:
+`context` prints the fork and **where the end date goes in this project** (it is not the same in
+all of them, and writing it in the wrong field deletes other people's data). When finished:
 
 ```bash
 {{CLI}} release --task-id <id>
 ```
 
-**La unidad de exclusión es la TAREA, no el proyecto.** Dos sesiones sobre tareas distintas son
-trabajo en paralelo y no se estorban. Dos sobre la MISMA tarea es trabajo duplicado, y ahí `claim`
-se niega, dice quién la tiene y te manda a leer sus comentarios `INICIO`. Un claim sin señales de
-vida por más de 2 h deja de contar como que hay alguien encima. Y ojo: el candado solo compara
-**ids** — "el mismo propósito" con otro id lo tenés que ver vos en el Paso 1, comparando por
-significado.
+**The unit of exclusion is the TASK, not the project.** Two sessions on different tasks are
+parallel work and do not get in each other's way. Two on the SAME task is duplicated work, and
+there `claim` refuses, says who has it and sends you to read their `START` comments. A claim with
+no signs of life for more than 2 h stops counting as someone being on it. And watch out: the lock
+only compares **ids** — "the same purpose" with a different id is something you have to see
+yourself in Step 1, comparing by meaning.
 
-**El id va siempre.** Este proyecto puede llevar **varias tareas reclamadas a la vez** —dos
-sesiones en el mismo repo, o una sola con dos frentes— y conviven sin bloquearse: ninguna hay que
-pausar en `on hold` para empezar la otra. El precio es que con más de una activa, `release` sin id
-**no elige ninguna**: falla y te las lista. Con una sola, el id sigue siendo opcional.
+**The id always goes.** This project can carry **several tasks claimed at once** —two sessions in
+the same repo, or a single one with two fronts— and they coexist without blocking each other:
+none has to be paused in `on hold` to start the other. The price is that with more than one
+active, `release` without an id **does not pick any**: it fails and lists them. With only one,
+the id is still optional.
 
-**Si se abandona a mitad, nunca se deja en `in progress`.** Pasa a `on hold` con un comentario que
-diga **dónde quedó**. Una tarea colgada en `in progress` bloquea a todos los demás por nada.
+**If it is abandoned halfway, it is never left in `in progress`.** It goes to `on hold` with a
+comment that says **where it was left**. A task hanging in `in progress` blocks everyone else for
+nothing.
 
-**`Sin verificar:` no es opcional** en el comentario de cierre. Es normal que algo quede sin
-probar; lo que no es aceptable es que no esté dicho.
+**`Unverified:` is not optional** in the closing comment. It is normal for something to be left
+untested; what is not acceptable is for it not to be said.
 
-## Precedencia sobre otras skills de ClickUp
+## The language of what you write in ClickUp
 
-Si hay otra skill instalada que también dice manejar tareas de ClickUp —una fase de SDD, un
-integrador genérico, lo que sea— **esta gana para cualquier pedido ad-hoc**, y no es una cuestión
-de orgullo: es la única que resuelve **a qué lista pertenece este directorio**.
+These instructions are in English, but **the text you write INTO ClickUp** (titles, descriptions,
+comments) follows the project's `language` setting and its audience (`audience`), exactly as
+`context` prints them. The comment labels (`Executor`, `Role`, `Action`, `Summary`,
+`Unverified`) and markers (`START`, `END`, `PROGRESS`, `WITHDRAWN`, `REOPENED`, `BLOCKED`,
+`PARALLEL WORK`) always stay in English; what goes after each label is written in the project's
+language.
 
-Lo primero que hace este protocolo es correr `clickup-flow context`, que lee el registro global de
-la máquina y devuelve la lista, los estados reales del tablero, el modo de trabajo y si el proyecto
-está siquiera registrado. Una skill sin esa resolución que igual crea tareas está **inventando
-coordenadas**, y una tarea creada en la lista equivocada de un tablero compartido es más difícil de
-deshacer que preguntar.
+## Precedence over other ClickUp skills
 
-La regla, entonces:
+If there is another skill installed that also claims to handle ClickUp tasks —an SDD phase, a
+generic integrator, whatever— **this one wins for any ad-hoc request**, and it is not a matter of
+pride: it is the only one that resolves **which list this directory belongs to**.
 
-- **Pedido ad-hoc** ("creá la tarea", "comentá el avance", "cerrá eso", "¿qué hay pendiente?") →
-  **esta skill**, siempre.
-- **Fase declarada de un pipeline** (por ejemplo un `clickup-sync` de SDD que el orquestador lanza
-  explícitamente) → esa fase, **pero igual tiene que correr `clickup-flow context` primero** y usar
-  las coordenadas que devuelva. Nunca un `list_id` propio.
-- **Proyecto sin registrar** → no se crea nada en ninguna de las dos. Se pregunta.
+The first thing this protocol does is run `clickup-flow context`, which reads the machine's
+global registry and returns the list, the board's real statuses, the work mode and whether the
+project is registered at all. A skill without that resolution that creates tasks anyway is
+**inventing coordinates**, and a task created in the wrong list of a shared board is harder to
+undo than asking.
 
-## Las preguntas van por la UI nativa, no por texto
+The rule, then:
 
-Cuando haya que elegir entre alternativas —qué tarea reclamar de varias candidatas, si un trabajo
-entra en la tarea abierta o merece una nueva, qué hacer cuando alguien ya la tomó— **preguntá con
-`AskUserQuestion`**, la herramienta de preguntas de Claude Code, con una opción por alternativa y
-la consecuencia en la descripción.
+- **Ad-hoc request** ("create the task", "comment on the progress", "close that", "what is
+  pending?") → **this skill**, always.
+- **Declared phase of a pipeline** (for example an SDD `clickup-sync` that the orchestrator
+  launches explicitly) → that phase, **but it still has to run `clickup-flow context` first** and
+  use the coordinates it returns. Never a `list_id` of its own.
+- **Unregistered project** → nothing is created in either of them. You ask.
 
-No imprimas una lista numerada pidiendo que conteste por escrito. Obliga a leer, tipear y acertar
-el número, y una respuesta como "la segunda" o un nombre parcial deja a alguien adivinando — que es
-justo la clase de error que este protocolo existe para eliminar. Para datos que no son una
-elección (el motivo de una exención, el texto de un comentario) preguntá normalmente.
+## Questions go through the native UI, not through text
 
-## Esto no depende de que vos te acuerdes
+When you have to choose between alternatives —which task to claim out of several candidates,
+whether a piece of work fits in the open task or deserves a new one, what to do when someone
+already took it— **ask with `AskUserQuestion`**, Claude Code's question tool, with one option per
+alternative and the consequence in the description.
 
-Cinco hooks los ejecuta **el harness, no el modelo**. Ninguno se puede olvidar, diluir en una
-compactación, ni omitir por conveniencia.
+Do not print a numbered list asking them to answer in writing. It forces them to read, type and
+get the number right, and an answer like "the second one" or a partial name leaves someone
+guessing — which is exactly the class of error this protocol exists to eliminate. For data that
+is not a choice (the reason for an exemption, the text of a comment) ask normally.
 
-**1. `PreToolUse` — no se escribe sin tarea.**
-Cancela toda escritura si el proyecto está registrado y no hay ni tarea reclamada ni exención
-vigente. Cubre `Edit`, `Write`, `MultiEdit`, `NotebookEdit` **y `Bash`**: un heredoc, un `sed -i`,
-un `tee`, un `git apply` o un `python -c` que escriba archivos se bloquean igual que un `Write`.
-Y en un proyecto que la herramienta nunca vio, ese mismo hook **pregunta una vez** si acá se
-gestionan tareas — no espera a que alguien se acuerde de ofrecer `/clickup-setup`.
+## This does not depend on you remembering
 
-**2. `PostToolUse` — la evidencia no la ponés vos.**
-Cada llamada de escritura al MCP de ClickUp queda registrada leyendo el **resultado real** de la
-herramienta. Un claim no está verificado porque lo digas: está verificado porque el harness vio
-la mutación. Por eso `release` rechaza soltar una tarea sobre la que no hay ninguna. Y la
-evidencia se ata por `task_id`: con varias tareas activas, un comentario en una **no** puede
-marcar verificada a otra.
+Seven hooks are run **by the harness, not by the model**. None of them can be forgotten, diluted
+in a compaction, or skipped for convenience.
 
-**3. `PreToolUse` del tiempo — no se cargan horas a nombre de otro.**
-Cancela `clickup_start_time_tracking` y `clickup_add_time_entry` mientras no esté probado que el
-dueño del token sos vos. **No es una regla del protocolo que puedas evaluar: la ejecuta el
-harness.** Y `clickup_stop_time_tracking` **nunca** se bloquea — parar un reloj no puede hacer
-daño, y un candado que te impide apagarlo es un candado que te encierra adentro.
+**1. `PreToolUse` — nothing is written without a task.**
+It cancels every write if the project is registered and there is neither a claimed task nor an
+active exemption. It covers `Edit`, `Write`, `MultiEdit`, `NotebookEdit` **and `Bash`**: a
+heredoc, a `sed -i`, a `tee`, a `git apply` or a `python -c` that writes files are blocked just
+like a `Write`. And in a project the tool has never seen, that same hook **asks once** whether
+tasks are managed here — it does not wait for someone to remember to offer `/clickup-setup`.
 
-**4. `PostToolUse` del cronómetro — saber si quedó un reloj corriendo.**
-Va en un matcher aparte del anterior, y no es orden: arrancar un reloj **no** cuenta como
-evidencia de que el trabajo quedó registrado. Si contara, alcanzaría con prender el cronómetro
-para abrir el candado de escritura sin comentar ni cerrar nada. Este registro contesta una sola
-pregunta —¿hay algo corriendo?— y con eso `release` frena y `SessionStart` avisa.
+**2. `PostToolUse` — you do not supply the evidence.**
+Every write call to the ClickUp MCP is recorded by reading the tool's **real result**. A claim is
+not verified because you say so: it is verified because the harness saw the mutation. That is
+why `release` refuses to release a task with no mutation on it. And the evidence is tied by
+`task_id`: with several active tasks, a comment on one **cannot** mark another as verified.
 
-**5. `Stop` — no se cierra el turno dejando el tablero desactualizado.**
-Si hay una tarea reclamada y ninguna mutación registrada para ella, el turno **no puede
-terminar**. Después de dos avisos suelta —un hook que bloquea para siempre cuelga la sesión— pero
-deja `sync_failed` escrito, y entonces el candado de escritura no vuelve a abrirse en ese proyecto
-hasta reconciliar. El fallo no se pierde: se traslada.
+**3. Time `PreToolUse` — no hours are charged in someone else's name.**
+It cancels `clickup_start_time_tracking` and `clickup_add_time_entry` until it is proven that the
+token owner is you. **It is not a protocol rule you can evaluate: the harness enforces it.** And
+`clickup_stop_time_tracking` is **never** blocked — stopping a clock cannot do harm, and a lock
+that stops you from turning it off is a lock that shuts you inside.
 
-Los hooks 2, 4 y 5 **se arman solos**: mientras el `PostToolUse` que les corresponde no haya
-corrido ni una vez en esta instalación, no se exige nada y se falla abierto. La razón es simple —
-si el matcher no coincide con el nombre de las herramientas de tu conector, exigir evidencia
-trabaría el proyecto acusándote de algo que hiciste bien. Cada matcher lleva su propia cuenta, por
-la misma razón: un conector puede registrar bien las escrituras y haber renombrado las de tiempo.
-`clickup-flow doctor` dice cuáles están armados.
+**4. Timer `PostToolUse` — knowing whether a clock was left running.**
+It goes in a separate matcher from the previous one, and it is not an order: starting a clock
+does **not** count as evidence that the work was recorded. If it did, turning on the timer would
+be enough to open the write lock without commenting or closing anything. This record answers a
+single question —is something running?— and with that `release` stops and `SessionStart` warns.
 
-**Lo que sigue dependiendo de vos, dicho sin adornos:** el CLI **no puede escribir en ClickUp**.
-El conector es OAuth de claude.ai, no hay token en disco, y ningún proceso fuera de una sesión de
-Claude puede llamarlo. Crear la tarea, comentarla y cerrarla lo hacés vos por MCP. Lo que cambió
-es que ya no sos la única fuente sobre si lo hiciste.
+**5. `Stop` — the turn does not end leaving the board out of date.**
+If there is a claimed task and no mutation recorded for it, the turn **cannot end**. After two
+warnings it lets go —a hook that blocks forever hangs the session— but it leaves `sync_failed`
+written, and then the write lock does not open again in that project until it is reconciled. The
+failure is not lost: it is carried over.
 
-## Qué NO va a ClickUp
+Hooks 2, 4 and 5 **arm themselves**: as long as their corresponding `PostToolUse` has not run even
+once in this installation, nothing is required and they fail open. The reason is simple — if the
+matcher does not match the names of your connector's tools, demanding evidence would jam the
+project accusing you of something you did right. Each matcher keeps its own count, for the same
+reason: a connector can record writes correctly and have renamed the time ones.
+`clickup-flow doctor` says which ones are armed.
 
-Credenciales, contenido de `.env`, tokens, claves, volcados de datos de clientes, ni fragmentos de
-consultas con datos reales. ClickUp es un sistema externo: lo que se escribe ahí sale del repo.
-**Vale también para los adjuntos.**
+**What still depends on you, said plainly:** the CLI **cannot write to ClickUp**. The connector is
+claude.ai OAuth, there is no token on disk, and no process outside a Claude session can call it.
+Creating the task, commenting on it and closing it is done by you through MCP. What changed is
+that you are no longer the only source on whether you did it.
 
-## El contrato se REFERENCIA, no se adjunta
+## What does NOT go to ClickUp
 
-Cuando un comentario tiene que apuntar a documentación: ruta + sección + **hash del commit**
-(`git rev-parse --short HEAD`). Un adjunto queda congelado — en cuanto el doc cambia, miente, y
-del otro lado alguien implementa contra un contrato viejo.
+Credentials, `.env` content, tokens, keys, dumps of customer data, or snippets of queries with
+real data. ClickUp is an external system: what is written there leaves the repo. **It also
+applies to attachments.**
+
+## The contract is REFERENCED, not attached
+
+When a comment has to point to documentation: path + section + **commit hash**
+(`git rev-parse --short HEAD`). An attachment is frozen — as soon as the doc changes, it lies, and
+on the other side someone implements against an old contract.
