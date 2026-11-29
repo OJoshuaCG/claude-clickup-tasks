@@ -64,6 +64,10 @@ const WORKTREE = `${ACTIVO}/.claude/worktrees/feat-x`;
 for (const d of [`${NUEVO}/src`, `${ACTIVO}/src`, `${WORKTREE}/src`]) {
   fs.mkdirSync(d, { recursive: true });
 }
+// Los proyectos son repos (ver notAProject). Un worktree tiene `.git` como ARCHIVO.
+fs.mkdirSync(`${NUEVO}/.git`, { recursive: true });
+fs.mkdirSync(`${ACTIVO}/.git`, { recursive: true });
+fs.writeFileSync(`${WORKTREE}/.git`, `gitdir: ${ACTIVO}/.git/worktrees/feat-x\n`);
 fs.mkdirSync(path.join(claudeHome, 'clickup-flow'), { recursive: true });
 
 // Ids ficticios con la convención del repo: el primer dígito codifica el nivel de la jerarquía.

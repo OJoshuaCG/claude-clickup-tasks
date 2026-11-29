@@ -150,6 +150,41 @@ check('un registro corrupto no rompe nada', () => {
   assert(pendingDeliveries('github.com/acme/app') === null, 'debería ser null');
 });
 
+console.log('\nCARPETAS QUE NO SON PROYECTOS\n');
+
+const { notAProject } = await import('../src/lib/paths.mjs');
+
+check('la configuración de Claude Code y las carpetas sin repo no son proyectos', () => {
+  const plain = path.join(SANDBOX, 'plain-folder');
+  fs.mkdirSync(path.join(plain, 'sub'), { recursive: true });
+  assert(notAProject(path.join(SANDBOX, 'claude')) === 'configuración de Claude Code', 'claude home');
+  assert(notAProject(path.join(SANDBOX, 'claude', 'projects', 'x')) === 'configuración de Claude Code', 'dentro de claude home');
+  assert(/git/.test(notAProject(path.join(plain, 'sub')) ?? ''), 'carpeta sin repo');
+  const repo = path.join(SANDBOX, 'repo');
+  fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.git'), 'gitdir: elsewhere'); // forma de worktree
+  assert(notAProject(path.join(repo, 'src')) === null, 'subcarpeta de un repo sí es proyecto');
+});
+
+check('el guard no pregunta ni bloquea fuera de un repo, y sí lo hace dentro', () => {
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: path.join(SANDBOX, 'claude') };
+  const guard = (cwd) =>
+    spawnSync(process.execPath, [CLI, 'guard'], {
+      env,
+      encoding: 'utf8',
+      input: JSON.stringify({ cwd, session_id: 's', prompt_id: 'p', tool_name: 'Write', tool_input: { file_path: path.join(cwd, 'x.js'), content: 'x' } }),
+    });
+  const outside = guard(path.join(SANDBOX, 'plain-folder'));
+  assert(outside.status === 0, `bloqueó fuera de un repo: ${outside.stderr.slice(0, 120)}`);
+  const inClaude = guard(path.join(SANDBOX, 'claude'));
+  assert(inClaude.status === 0, `bloqueó en la configuración de Claude: ${inClaude.stderr.slice(0, 120)}`);
+  const repo = path.join(SANDBOX, 'real-repo');
+  fs.mkdirSync(repo, { recursive: true });
+  spawnSync('git', ['init', '-q', repo]);
+  const inside = guard(repo);
+  assert(inside.status === 2 && /falta decidir/.test(inside.stderr), `dentro de un repo debería preguntar: ${inside.status}`);
+});
+
 fs.rmSync(SANDBOX, { recursive: true, force: true });
 console.log(`\n${pass} pasaron, ${fail} fallaron\n`);
 process.exit(fail ? 1 : 0);

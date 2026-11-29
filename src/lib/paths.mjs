@@ -248,3 +248,32 @@ function dormir(ms) {
     }
   }
 }
+
+/**
+ * ¿Esta carpeta puede ser un proyecto? Devuelve el MOTIVO por el que no, o `null` si sí.
+ *
+ * Existe por un caso real: la herramienta preguntaba "¿este proyecto va a ClickUp?" en la
+ * carpeta personal del usuario y en la propia configuración de Claude Code (`~/.claude`), y en
+ * esta última llegó a BLOQUEAR una escritura de la memoria del agente. Ninguna de las dos es un
+ * proyecto: no hay código, no hay repo, y no hay respuesta correcta a la pregunta.
+ *
+ * Se camina hacia arriba buscando `.git` (carpeta o archivo, por worktrees y submódulos) sin
+ * lanzar procesos: esto corre en el guard, en cada escritura de una carpeta sin decidir.
+ */
+export function notAProject(dir) {
+  if (!dir) return 'sin carpeta';
+  const target = canonicalProjectKey(dir);
+  const home = canonicalProjectKey(claudeHome());
+  if (target === home || target.startsWith(`${home}/`)) return 'configuración de Claude Code';
+  let cur = path.resolve(String(dir));
+  for (;;) {
+    try {
+      if (fs.existsSync(path.join(cur, '.git'))) return null;
+    } catch {
+      return null; // ante la duda, se comporta como antes
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) return 'no está dentro de un repositorio git';
+    cur = parent;
+  }
+}

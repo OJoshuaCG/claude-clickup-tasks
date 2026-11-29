@@ -80,6 +80,10 @@ const projRol2 = path.join(sandbox, 'proyecto-rol-2');
 for (const dir of [fakeClaude, projectA, projectB, projectC, projectD, projectE, projRol, projRol2]) {
   fs.mkdirSync(dir, { recursive: true });
 }
+// Los proyectos son repos: una carpeta sin `.git` no se pregunta ni se bloquea (ver notAProject).
+for (const dir of [projectA, projectB, projectC, projectD, projectE, projRol, projRol2]) {
+  fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+}
 fs.mkdirSync(path.join(projectA, 'src', 'deep'), { recursive: true });
 
 /** A settings.json that looks like a real, used one — the thing we must not damage. */

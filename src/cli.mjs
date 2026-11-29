@@ -28,6 +28,7 @@ import {
   statePath,
   projectRelative,
   cliInvocation,
+  notAProject,
 } from './lib/paths.mjs';
 import { detectBashWrites } from './lib/bash-writes.mjs';
 
@@ -238,6 +239,9 @@ async function cmdSessionStart() {
   // Silence is the correct output for a project the user excluded. Anything else re-litigates a
   // decision they already made, every single session.
   if (ctx.excluded) return 0;
+
+  // Ídem para una carpeta que no puede ser un proyecto: ni aviso ni pregunta pendiente.
+  if ((ctx.status === 'unknown' || ctx.status === 'pending') && notAProject(cwd)) return 0;
 
   if (ctx.pending) {
     const sug = ctx.orgSuggestions;
@@ -486,6 +490,9 @@ async function cmdGuard() {
 
   // ---- proyecto sin decisión: se pregunta UNA vez ----
   if (ctx.status === 'unknown' || ctx.status === 'pending') {
+    // Una carpeta que no puede ser un proyecto (fuera de todo repo git, o la configuración de
+    // Claude Code) no se pregunta ni se bloquea: no hay respuesta correcta. Ver notAProject.
+    if (notAProject(cwd)) return 0;
     return preguntarPorProyecto(config, ctx, cwd, payload);
   }
 
