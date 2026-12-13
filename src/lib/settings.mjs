@@ -162,14 +162,26 @@ export const MCP_TIME_TOOLS = [
   'clickup_add_time_entry',
 ];
 
-/** El matcher de PostToolUse, anclado para que no cace herramientas de otro servidor MCP. */
+/**
+ * El prefijo de servidor que aceptan los matchers: CUALQUIER servidor MCP con "clickup" en el
+ * nombre, no solo el conector de claude.ai.
+ *
+ * POR QUÉ. Estaba fijo a `mcp__claude_ai_ClickUp__`. Con otro conector de ClickUp (uno local, o
+ * el mismo con otro nombre) el hook no corría nunca: las tareas se creaban y cerraban, pero el
+ * harness no veía ninguna mutación, y la evidencia quedaba muda sin que nada avisara (retro del
+ * 12 dic 2026, causa E). Lo que sigue anclado es el nombre EXACTO de la herramienta, que es lo
+ * que separa escrituras, lecturas y cronómetro.
+ */
+const CLICKUP_SERVER_PREFIX = '^mcp__.*[Cc]lick[Uu]p.*__';
+
+/** El matcher de PostToolUse, anclado al nombre exacto de cada herramienta de escritura. */
 export function mcpWriteMatcher() {
-  return `^mcp__claude_ai_ClickUp__(${MCP_WRITE_TOOLS.join('|')})$`;
+  return `${CLICKUP_SERVER_PREFIX}(${MCP_WRITE_TOOLS.join('|')})$`;
 }
 
 /** Ídem, para las lecturas de las que solo se saca el nombre. Ver `MCP_READ_TOOLS`. */
 export function mcpReadMatcher() {
-  return `^mcp__claude_ai_ClickUp__(${MCP_READ_TOOLS.join('|')})$`;
+  return `${CLICKUP_SERVER_PREFIX}(${MCP_READ_TOOLS.join('|')})$`;
 }
 
 /**
@@ -183,11 +195,11 @@ export const MCP_TIME_CHARGE_TOOLS = ['clickup_start_time_tracking', 'clickup_ad
 
 /** Ídem para el cronómetro. */
 export function mcpTimeMatcher() {
-  return `^mcp__claude_ai_ClickUp__(${MCP_TIME_TOOLS.join('|')})$`;
+  return `${CLICKUP_SERVER_PREFIX}(${MCP_TIME_TOOLS.join('|')})$`;
 }
 
 export function mcpTimeChargeMatcher() {
-  return `^mcp__claude_ai_ClickUp__(${MCP_TIME_CHARGE_TOOLS.join('|')})$`;
+  return `${CLICKUP_SERVER_PREFIX}(${MCP_TIME_CHARGE_TOOLS.join('|')})$`;
 }
 
 /**

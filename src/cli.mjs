@@ -1263,6 +1263,14 @@ async function cmdTimerHook() {
  */
 const MAX_BLOQUEOS_STOP = 2;
 
+// Umbrales de `doctor`. Un reclamo sin señales por un día ya no es trabajo en curso: es un
+// reclamo olvidado que, con el candado por sesión, deja ese proyecto pidiendo retomarlo. Y dos
+// días sin evidencia mientras se reclamó o escribió algo después es la firma de un matcher que
+// dejó de coincidir (retro del 12 dic 2026: la evidencia se detuvo el 5 dic y nadie se enteró).
+const DOCTOR_STALE_CLAIM_HOURS = 24;
+const DOCTOR_EVIDENCE_STALE_DAYS = 2;
+const DOCTOR_MAX_CLAIMS_LISTED = 5;
+
 async function cmdStopHook() {
   const payload = await readHookInput();
   const cwd = hookCwd(payload);
@@ -3120,6 +3128,75 @@ function cmdDoctor(args = { _: [] }) {
 
   const states = listStateFiles();
   lines.push(`state           ${states.length} archivo(s) en ${statePath()}`);
+
+  // Reclamos olvidados y evidencia detenida, en TODOS los proyectos. Antes `doctor` respondía
+  // "Todo en orden" con 39 reclamos de hasta tres meses y la evidencia parada hacía una semana.
+  {
+    const ahora = Date.now();
+    const ultimaEvidencia = Date.parse(evidenceHealth().lastSeenAt ?? '');
+    const reclamosViejos = [];
+    let hayTrabajoDespuesDeLaEvidencia = false;
+    for (const archivo of states) {
+      let estado;
+      try {
+        estado = JSON.parse(fs.readFileSync(archivo, 'utf8'));
+      } catch {
+        continue; // un estado ilegible ya lo reporta quien lo lee; acá no se adivina
+      }
+      for (const reclamo of activeClaims(estado)) {
+        const ultimaSenal = Date.parse(claimActivityAt(estado, reclamo) ?? '');
+        const horasSinSenales = Number.isFinite(ultimaSenal)
+          ? (ahora - ultimaSenal) / 3_600_000
+          : Infinity;
+        if (horasSinSenales >= DOCTOR_STALE_CLAIM_HOURS) {
+          reclamosViejos.push({
+            proyecto: estado.project ?? path.basename(archivo, '.json'),
+            taskId: reclamo.task_id,
+            horasSinSenales,
+          });
+        }
+        const reclamadoDespues =
+          Number.isFinite(ultimaSenal) &&
+          Number.isFinite(ultimaEvidencia) &&
+          ultimaSenal > ultimaEvidencia;
+        if (reclamo.unsynced_work === true || reclamadoDespues) hayTrabajoDespuesDeLaEvidencia = true;
+      }
+    }
+
+    if (reclamosViejos.length) {
+      lines.push(
+        `reclamos viejos ${reclamosViejos.length} sin señales hace más de ${DOCTOR_STALE_CLAIM_HOURS}h ← ` +
+          'no cubren a nadie y piden retomarlos o soltarlos',
+      );
+      for (const viejo of reclamosViejos.slice(0, DOCTOR_MAX_CLAIMS_LISTED)) {
+        const edad = Number.isFinite(viejo.horasSinSenales)
+          ? `${Math.floor(viejo.horasSinSenales / 24)} día(s)`
+          : 'sin fecha legible';
+        lines.push(`                ${viejo.taskId} en ${viejo.proyecto} (${edad})`);
+      }
+      if (reclamosViejos.length > DOCTOR_MAX_CLAIMS_LISTED) {
+        lines.push(`                … y ${reclamosViejos.length - DOCTOR_MAX_CLAIMS_LISTED} más`);
+      }
+      lines.push(`                → en cada proyecto: \`${CLI_SHOW} release --task-id <id> --force\``);
+      problems++;
+    }
+
+    const diasSinEvidencia = Number.isFinite(ultimaEvidencia)
+      ? (ahora - ultimaEvidencia) / 86_400_000
+      : null;
+    if (
+      diasSinEvidencia !== null &&
+      diasSinEvidencia >= DOCTOR_EVIDENCE_STALE_DAYS &&
+      hayTrabajoDespuesDeLaEvidencia
+    ) {
+      lines.push(
+        `evidencia MCP   DETENIDA hace ${Math.floor(diasSinEvidencia)} día(s), pero después se reclamó o escribió código`,
+      );
+      lines.push('                o se trabajó sin registrar en ClickUp, o el matcher del PostToolUse dejó');
+      lines.push('                de coincidir con el nombre de las herramientas de tu conector');
+      problems++;
+    }
+  }
 
   say(lines.join('\n'));
   say('');
