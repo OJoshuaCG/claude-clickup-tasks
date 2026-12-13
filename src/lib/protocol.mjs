@@ -34,6 +34,7 @@ import {
   activeClaims,
   claimsOwnedBy,
   claimVerified,
+  claimStale,
   claimNameMismatch,
   evidenceHealth,
   timerStatus,
@@ -133,8 +134,22 @@ export function buildContext(config, cwd, sessionId = null) {
     // Las que ESTA sesion tiene que cerrar. El hook `Stop` exige sobre esto y no sobre `claims`,
     // que es lo que evita que una sesion quede trabada por la tarea de otra. Ver `claimIsMine`.
     myClaims: claimsOwnedBy(state, sessionId),
-    // Las de esta sesion sin una sola mutacion MCP registrada. Ver `recordMcpWrite`.
-    unverifiedMine: claimsOwnedBy(state, sessionId).filter((c) => !claimVerified(c)),
+    // Las de esta sesion sin una sola mutacion MCP registrada, o con trabajo escrito despues de la
+    // ultima mutacion. Ver `recordMcpWrite` y `markClaimWork`.
+    unverifiedMine: claimsOwnedBy(state, sessionId).filter(
+      (c) => !claimVerified(c) || c.unsynced_work === true,
+    ),
+    // Las que de verdad cubren a ESTA sesion: propias Y con senales de vida dentro de
+    // `claim_stale_hours`. Solo estas abren el candado y solo estas se anuncian como "en curso".
+    // Un reclamo ajeno o viejo es un huerfano: no dice que alguien este registrando el trabajo.
+    liveMine: claimsOwnedBy(state, sessionId).filter(
+      (c) => !claimStale(state, c, defaults.claim_stale_hours),
+    ),
+    orphanClaims: activeClaims(state).filter(
+      (c) =>
+        !claimsOwnedBy(state, sessionId).includes(c) ||
+        claimStale(state, c, defaults.claim_stale_hours),
+    ),
     // El cronómetro que ESTA herramienta vio arrancar, y si las horas van a ir a nombre de quien
     // ejecuta o de otra persona. Lo segundo decide si el protocolo siquiera lo ofrece.
     timer: timerStatus(state),

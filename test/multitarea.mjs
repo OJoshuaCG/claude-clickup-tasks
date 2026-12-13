@@ -423,7 +423,7 @@ check('vencido, se toma sin --force y avisando', () => {
 
 console.log('\nEL CANDADO Y EL HOOK STOP\n');
 
-check('cualquier tarea activa abre el candado de escritura', () => {
+check('una tarea propia y reciente abre el candado de escritura', () => {
   limpiar();
   cli(['claim', '--task-id', 'A-1']);
   const g = hook('guard', {

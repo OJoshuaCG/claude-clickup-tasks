@@ -78,6 +78,7 @@ import {
   dropState,
   listStateFiles,
   recordMcpWrite,
+  markClaimWork,
   markEvidenceSeen,
   evidenceHealth,
   recordTimerEvent,
@@ -312,8 +313,19 @@ async function cmdSessionStart() {
     );
   }
 
-  if (ctx.claims.length === 1) {
-    const c = ctx.claims[0];
+  if (ctx.orphanClaims.length) {
+    // Un reclamo ajeno o viejo NO es "ya estás cubierto". Se anuncia como lo que es.
+    lines.push(
+      'RECLAMOS HUÉRFANOS (no son de esta sesión o llevan ' +
+        `más de ${ctx.defaults.claim_stale_hours}h sin señales; NO te cubren, no los trates como tu tarea): ` +
+        ctx.orphanClaims.map((c) => `${c.task_id} — ${c.title ?? 's/título'}`).join(' · ') +
+        `. Retomá el tuyo con \`claim --task-id <id>\` o soltá el abandonado con ` +
+        '`release --task-id <id> --force`.',
+    );
+  }
+  const enCurso = ctx.liveMine;
+  if (enCurso.length === 1) {
+    const c = enCurso[0];
     lines.push(
       `TAREA EN CURSO: ${c.task_id} — ${c.title ?? 's/título'}. ` +
         // Este es EL momento en que la divergencia importa: una sesión que arranca y ve un claim
@@ -322,12 +334,12 @@ async function cmdSessionStart() {
         (claimNameMismatch(c) ? `En ClickUp se llama "${c.clickup_name}". ` : '') +
         `Al terminar, /task fin ${c.task_id}.`,
     );
-  } else if (ctx.claims.length > 1) {
+  } else if (enCurso.length > 1) {
     // Con varias activas, el dato que hay que dar no es cuáles hay: es que hace falta el id.
     // Una sesión que abre viendo dos tareas y no lee esto va a cerrar la que recuerde.
     lines.push(
-      `${ctx.claims.length} TAREAS EN CURSO a la vez (conviven, ninguna bloquea a la otra): ` +
-        ctx.claims.map((c) => `${c.task_id} — ${c.title ?? 's/título'}`).join(' · ') +
+      `${enCurso.length} TAREAS EN CURSO a la vez (conviven, ninguna bloquea a la otra): ` +
+        enCurso.map((c) => `${c.task_id} — ${c.title ?? 's/título'}`).join(' · ') +
         '. Al cerrar o comentar, NOMBRÁ EL ID: /task fin <id>. Sin id no se elige ninguna, ' +
         'a propósito.',
     );
@@ -550,7 +562,35 @@ async function cmdGuard() {
   // El candado existe para que nadie escriba sin que haya UNA tarea abierta que registre el
   // trabajo, no para auditar quién la abrió. Esa auditoría vive donde el peor caso es barato:
   // en el hook `Stop`, que exige solo lo propio y como mucho avisa de más.
-  if (ctx.claims.length) return 0;
+  if (ctx.liveMine.length) {
+    // Anotar que hay trabajo sin registrar: el hook `Stop` exige un comentario o cierre.
+    markClaimWork(
+      ctx.matchedKey || ctx.cwd,
+      ctx.liveMine.map((c) => c.task_id),
+    );
+    return 0;
+  }
+  if (ctx.orphanClaims.length && !ctx.exemption.active) {
+    const horas = ctx.defaults.claim_stale_hours;
+    err(
+      [
+        'BLOQUEADO por el protocolo de tareas: los reclamos de este proyecto no son de esta sesión',
+        `o llevan más de ${horas}h sin señales de vida. Un reclamo así no demuestra que alguien`,
+        'esté registrando este trabajo en ClickUp.',
+        '',
+        ...ctx.orphanClaims.map(
+          (c) => `  · ${c.task_id} — ${c.title ?? 's/título'} (reclamada ${c.claimed_at})`,
+        ),
+        '',
+        'Elegí UNO:',
+        `  A) Es tu tarea → retomala:    ${ctx.cli} claim --task-id <id> --title "<título>"`,
+        `  B) Está abandonada → soltala: ${ctx.cli} release --task-id <id> --force`,
+        '  C) Es otro trabajo → buscá o creá su tarea en ClickUp y reclamala, o declará la exención:',
+        `     ${ctx.cli} exempt --reason "<motivo concreto>"`,
+      ].join('\n'),
+    );
+    return 2;
+  }
   if (ctx.exemption.active) {
     // Atar la exención a ESTA sesión, la primera vez que se la honra. El guard es quien ata
     // porque el guard es quien compara: así el id que se escribe y el id contra el que después
@@ -1307,6 +1347,9 @@ async function cmdStopHook() {
         (c) => `  · ${c.task_id} — ${c.title ?? 's/título'} (reclamada ${c.claimed_at})`,
       ),
       '',
+      pendientes.some((c) => claimVerified(c))
+        ? 'Las que ya tenían registro escribieron código DESPUÉS de su última mutación: falta el comentario de avance o el cierre.\n'
+        : null,
       'Esto no lo dice el modelo: lo dice el harness. El hook `PostToolUse` registra cada',
       'llamada de escritura al MCP de ClickUp, y para estas tareas no vio ninguna.',
       '',

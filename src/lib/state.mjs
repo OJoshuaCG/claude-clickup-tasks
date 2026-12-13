@@ -183,6 +183,10 @@ export function addClaim(projectDir, claim) {
     // Se llena SOLO desde `recordMcpWrite`, nunca desde un argumento. Ver `claimVerified`.
     verified_at: previo?.verified_at ?? null,
     verified_by: previo?.verified_by ?? null,
+    unsynced_work: previo?.unsynced_work ?? false,
+    // Retomar un reclamo ya existente es una senal de vida: sin esto, retomar un huerfano viejo
+    // lo dejaria "vencido" de inmediato y el candado seguiria cerrado. Ver `claimActivityAt`.
+    resumed_at: previo ? new Date().toISOString() : null,
   };
   // Si el modelo ya creó la tarea por MCP antes de reclamarla —que es el orden natural: primero
   // se crea, después se registra— la evidencia ya está en disco. Buscarla acá evita marcar como
@@ -199,6 +203,29 @@ export function addClaim(projectDir, claim) {
   // exemption left behind would keep the lock open after the task is closed.
   state.exemption = null;
   return writeState(projectDir, state);
+}
+
+/**
+ * Anotar que esta sesion escribio codigo amparada por sus reclamos vivos, y que desde entonces
+ * ClickUp no vio ninguna mutacion.
+ *
+ * POR QUE EXISTE. Un reclamo nace "verificado" porque la tarea se creo o se movio a `in progress`
+ * justo antes de reclamarla. Sin esta marca, el hook `Stop` daba por cumplido el reclamo para
+ * siempre: se trabajaba horas y la tarea quedaba en `in progress` sin comentario ni cierre.
+ * `recordMcpWrite` la baja de vuelta cuando ClickUp registra el avance.
+ *
+ * Solo escribe en disco la primera vez tras cada sincronizacion: el guard corre en cada edicion.
+ */
+export function markClaimWork(projectDir, taskIds) {
+  const state = readState(projectDir);
+  let changed = false;
+  for (const c of activeClaims(state)) {
+    if (taskIds.includes(c.task_id) && c.unsynced_work !== true) {
+      c.unsynced_work = true;
+      changed = true;
+    }
+  }
+  if (changed) writeState(projectDir, state);
 }
 
 /**
@@ -242,6 +269,8 @@ export function recordMcpWrite(projectDir, { tool, taskId, at } = {}) {
         c.verified_at = cuando;
         c.verified_by = tool ?? null;
       }
+      // Una mutacion posterior al trabajo es el registro que faltaba: salda el aviso.
+      if (c.task_id === taskId) c.unsynced_work = false;
     }
     // Cualquier evidencia sobre una tarea que había quedado sin sincronizar salda ESA deuda.
     state.sync_failed = (state.sync_failed ?? []).filter((d) => d.task_id !== taskId);
@@ -331,6 +360,8 @@ export function claimActivityAt(state, claim) {
   if (!claim) return null;
   let ultima = Date.parse(claim.claimed_at ?? '');
   if (!Number.isFinite(ultima)) ultima = null;
+  const retomado = Date.parse(claim.resumed_at ?? '');
+  if (Number.isFinite(retomado) && (ultima === null || retomado > ultima)) ultima = retomado;
   for (const w of state?.mcp?.writes ?? []) {
     if (w.task_id !== claim.task_id) continue;
     const cuando = Date.parse(w.at ?? '');

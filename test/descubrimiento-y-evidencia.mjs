@@ -336,6 +336,14 @@ console.log('\nUNA MUTACIÓN REAL SALDA LA DEUDA\n');
     guard(ACTIVO, `${ACTIVO}/src/app.py`).code === 0,
     'con evidencia, el candado vuelve a dejar pasar',
   );
+  // La escritura de arriba es trabajo hecho DESPUÉS del último comentario: el turno solo cierra
+  // cuando ClickUp vuelve a ver una mutación sobre la tarea (el avance de ese trabajo).
+  hook('sync-hook', {
+    cwd: ACTIVO,
+    tool_name: 'mcp__claude_ai_ClickUp__clickup_create_task_comment',
+    tool_input: { taskId: TAREA, commentText: 'PROGRESS' },
+    tool_response: { id: 'comentario-2' },
+  });
   assert(
     hook('stop-hook', { cwd: ACTIVO, session_id: 's2' }).code === 0,
     'y el turno ya puede cerrarse',
