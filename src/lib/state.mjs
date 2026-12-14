@@ -10,7 +10,13 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { projectStateFile, statePath, canonicalProjectKey, writeJsonAtomic } from './paths.mjs';
+import {
+  projectStateFile,
+  statePath,
+  canonicalProjectKey,
+  writeJsonAtomic,
+  isLinkedWorktree,
+} from './paths.mjs';
 import {
   DEFAULT_EXEMPTION_HOURS,
   MAX_EXEMPTION_HOURS,
@@ -133,18 +139,37 @@ export function findClaim(state, taskId) {
  *     para el lado de exigir de mas nunca pierde trabajo; fallar para el otro lado si.
  *   · los dos ids estan            -> comparacion exacta.
  *
- * Lo usa el hook `Stop` para no exigirle a una sesion la tarea de otra, que es exactamente el
- * bloqueo cruzado que este rediseno vino a eliminar. El guard NO lo usa: ver `cmdGuard`.
+ * LA CARPETA DE TRABAJO (`worktree`, ver `worktreeRoot`) es la segunda senal, y no depende del
+ * programa que lanzo la sesion. Entra en dos peldanos:
+ *
+ *   · las dos sesiones se conocen y difieren -> igual es mio si es el MISMO worktree ENLAZADO.
+ *     Orca y herdr abren un worktree por agente, y una sesion que retoma ahi sigue ese trabajo.
+ *     En el checkout principal no: ahi conviven varias sesiones y heredar seria el bug de la
+ *     retro del 12 dic (un reclamo ajeno dejaba escribir a cualquiera).
+ *   · falta alguna sesion pero se conocen las dos carpetas -> decide la carpeta. Asi un entorno
+ *     que no expone id de sesion no deja que un reclamo cubra a todo el proyecto.
+ *
+ * Lo usan el candado (via `liveMine`) y el hook `Stop`.
  */
-export function claimIsMine(claim, sessionId) {
-  if (!claim?.session) return true;
-  if (!sessionId) return true;
-  return claim.session === String(sessionId);
+export function claimIsMine(claim, sessionId, worktree = null) {
+  const sesionDelReclamo = claim?.session ? String(claim.session) : null;
+  const sesionActual = sessionId ? String(sessionId) : null;
+  const carpetaDelReclamo = claim?.worktree ? String(claim.worktree) : null;
+  const carpetaActual = worktree ? String(worktree) : null;
+  const ambasCarpetasConocidas = Boolean(carpetaDelReclamo && carpetaActual);
+  const mismaCarpeta = ambasCarpetasConocidas && carpetaDelReclamo === carpetaActual;
+
+  if (sesionDelReclamo && sesionActual) {
+    if (sesionDelReclamo === sesionActual) return true;
+    return mismaCarpeta && isLinkedWorktree(carpetaActual);
+  }
+  if (ambasCarpetasConocidas) return mismaCarpeta;
+  return true;
 }
 
 /** Los claims de los que ESTA sesion tiene que rendir cuentas. Ver `claimIsMine`. */
-export function claimsOwnedBy(state, sessionId) {
-  return activeClaims(state).filter((c) => claimIsMine(c, sessionId));
+export function claimsOwnedBy(state, sessionId, worktree = null) {
+  return activeClaims(state).filter((c) => claimIsMine(c, sessionId, worktree));
 }
 
 /**
@@ -174,6 +199,9 @@ export function addClaim(projectDir, claim) {
     role: claim.role ?? previo?.role ?? null,
     git_email: claim.gitEmail ?? previo?.git_email ?? null,
     session: claim.session ? String(claim.session) : (previo?.session ?? null),
+    // La carpeta donde se reclamo (ver `worktreeRoot`). Segunda senal de dueno, que no depende
+    // del programa que lanzo la sesion: ver `claimIsMine`.
+    worktree: claim.worktree ? String(claim.worktree) : (previo?.worktree ?? null),
     // El nombre REAL de la tarea en ClickUp, cuando el harness lo vio pasar. Ver `recordTaskName`.
     // Del argumento, de lo que ya tenía, o de lo que el hook archivó al crearse la tarea —en ese
     // orden. El tercero es el que cubre el caso normal: crear por MCP y reclamar después.

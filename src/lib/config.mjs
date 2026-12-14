@@ -719,6 +719,18 @@ export function resolveProject(config, dir) {
 }
 
 /**
+ * La clave con la que se guarda el ESTADO (reclamos, exención, evidencia) de `dir`.
+ *
+ * Es el proyecto registrado al que pertenece la carpeta, no la carpeta misma. Hooks y CLI tienen
+ * que usar esta misma clave: si no, un `claim` hecho desde una subcarpeta o desde un worktree
+ * (Orca, herdr) queda en un archivo que el candado nunca lee. Pasó: ver test/worktrees.mjs.
+ */
+export function stateKeyFor(config, dir) {
+  const resuelto = resolveProject(config, dir);
+  return resuelto.matchedKey || resuelto.key;
+}
+
+/**
  * `host/organización` de un remote normalizado: `github.com/acme/repo` → `github.com/acme`.
  *
  * Es la unidad de descubrimiento. La crítica lo señaló bien: el resolver ya sabía matchear por

@@ -123,6 +123,41 @@ export function isGitRepoRoot(dir) {
 }
 
 /**
+ * La raíz del checkout o worktree que contiene `dir` (la carpeta más cercana con `.git`), como
+ * clave canónica. `null` fuera de todo repositorio.
+ *
+ * Identifica DÓNDE trabaja una sesión sin depender del programa que la lanzó (Claude Code solo,
+ * Orca, herdr u otro): cada uno abre a su agente en una carpeta, y eso sí es universal. Se camina
+ * hacia arriba sin lanzar procesos porque lo llama el guard en cada escritura.
+ */
+export function worktreeRoot(dir) {
+  if (!dir) return null;
+  let actual = path.resolve(String(dir));
+  for (;;) {
+    if (isGitRepoRoot(actual)) return canonicalProjectKey(actual);
+    const padre = path.dirname(actual);
+    if (padre === actual) return null;
+    actual = padre;
+  }
+}
+
+/**
+ * ¿`root` es un worktree ENLAZADO (`git worktree add`), y no el checkout principal?
+ *
+ * Git lo marca con un `.git` que es un ARCHIVO y no una carpeta. Importa porque cambia quién
+ * trabaja ahí: los orquestadores abren un worktree enlazado por agente, así que lo que pasa
+ * dentro es de ese agente; en el checkout principal suelen convivir varias sesiones a la vez.
+ */
+export function isLinkedWorktree(root) {
+  if (!root) return false;
+  try {
+    return fs.statSync(path.join(String(root), '.git')).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
  * La ruta de un archivo RELATIVA a la raíz del proyecto, en formato POSIX.
  *
  * Existe por un bug concreto: la exención del candado preguntaba `p.includes('/.claude/')` sobre

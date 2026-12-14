@@ -29,6 +29,7 @@ import {
   projectRelative,
   cliInvocation,
   notAProject,
+  worktreeRoot,
 } from './lib/paths.mjs';
 import { detectBashWrites } from './lib/bash-writes.mjs';
 
@@ -54,6 +55,7 @@ import {
   rememberGitEmail,
   gitEmail,
   resolveProject,
+  stateKeyFor,
   effectiveDefaults,
   suggestFromOrg,
   DEFAULT_EXEMPTION_HOURS,
@@ -70,6 +72,7 @@ import {
   findClaim,
   claimVerified,
   claimStale,
+  claimIsMine,
   claimActivityAt,
   setExemption,
   clearExemption,
@@ -551,17 +554,10 @@ async function cmdGuard() {
 
   if (!ctx.defaults.block_writes_without_task) return 0; // lock switched off at install
 
-  // CUALQUIER tarea reclamada abre el candado, sin mirar de qué sesión es.
-  //
-  // Es a propósito, y es lo contrario de lo que pide la intuición. La alternativa —exigir que
-  // ESTA sesión tenga su propio claim— suena más correcta y es peor: el CLI graba la sesión
-  // leyendo `CLAUDE_CODE_SESSION_ID` y el guard la lee del stdin del hook, y no hay nada que
-  // garantice que las dos vías coincidan en toda instalación. Si difirieran, una sesión que
-  // reclamó su tarea quedaría bloqueada sin entender por qué, a mitad del trabajo.
-  //
-  // El candado existe para que nadie escriba sin que haya UNA tarea abierta que registre el
-  // trabajo, no para auditar quién la abrió. Esa auditoría vive donde el peor caso es barato:
-  // en el hook `Stop`, que exige solo lo propio y como mucho avisa de más.
+  // Solo un reclamo PROPIO y VIVO abre el candado (retro del 12 dic 2026: un reclamo ajeno de
+  // septiembre dejaba escribir a cualquiera y nada llegaba a ClickUp). "Propio" es la sesión, y
+  // si eso no alcanza, la carpeta de trabajo: ver `claimIsMine`. "Vivo" es tener señales dentro
+  // de `claim_stale_hours`: ver `claimStale`.
   if (ctx.liveMine.length) {
     // Anotar que hay trabajo sin registrar: el hook `Stop` exige un comentario o cierre.
     markClaimWork(
@@ -1553,13 +1549,16 @@ function requireRegistered(config, cwd, what) {
 }
 
 function cmdClaim(args) {
-  const cwd = canonicalProjectKey(args.cwd || process.cwd());
+  const carpeta = canonicalProjectKey(args.cwd || process.cwd());
   const { config, ok } = loadConfig();
   if (!ok) {
     err('config ilegible — corré `' + CLI_SHOW + ' doctor`');
     return 1;
   }
-  if (!requireRegistered(config, cwd, 'reclamar')) return 1;
+  if (!requireRegistered(config, carpeta, 'reclamar')) return 1;
+  // El estado va con la clave del proyecto registrado, la misma que leen los hooks: ver `stateKeyFor`.
+  const clave = stateKeyFor(config, carpeta);
+  const worktree = worktreeRoot(carpeta);
 
   const taskId = args['task-id'] || args.task || args._[0];
   if (!taskId) {
@@ -1597,11 +1596,12 @@ function cmdClaim(args) {
   // —buscar antes de crear, comparando por SIGNIFICADO— y es responsabilidad del modelo.
   // ───────────────────────────────────────────────────────────────────────────────────────
   {
-    const estado = readState(cwd);
+    const estado = readState(clave);
     const previo = findClaim(estado, String(taskId));
     const miSesion = sessionIdFrom();
-    const deOtro = Boolean(previo?.session && miSesion && previo.session !== miSesion);
-    const { entry } = resolveProject(config, cwd);
+    // Misma regla de dueño que el candado: sesión, y si no alcanza, la carpeta. Ver `claimIsMine`.
+    const deOtro = Boolean(previo) && !claimIsMine(previo, miSesion, worktree);
+    const { entry } = resolveProject(config, carpeta);
     const horas = effectiveDefaults(config, entry).claim_stale_hours;
     if (previo && deOtro && !claimStale(estado, previo, horas) && !args.force) {
       const desde = claimActivityAt(estado, previo);
@@ -1657,11 +1657,11 @@ function cmdClaim(args) {
   // sin estar detenida por nada, solo para que otra pudiera empezar.
   //
   // Ahora caben N. Reclamar dos veces la MISMA tarea no duplica: actualiza la entrada.
-  const yaEstaban = activeClaims(readState(cwd));
+  const yaEstaban = activeClaims(readState(clave));
   const otras = yaEstaban.filter((c) => c.task_id !== String(taskId));
 
-  const email = args.email || gitEmail(cwd);
-  const file = addClaim(cwd, {
+  const email = args.email || gitEmail(carpeta);
+  const file = addClaim(clave, {
     taskId: String(taskId),
     title: args.title ? String(args.title) : null,
     url: args.url ? String(args.url) : null,
@@ -1669,6 +1669,7 @@ function cmdClaim(args) {
     gitEmail: email,
     // De quién es esta tarea. El hook `Stop` lo usa para no exigirle a una sesión lo de otra.
     session: sessionIdFrom(),
+    worktree,
   });
 
   // Learning the git email here is how a second machine's alias stops looking like a colleague.
@@ -1692,7 +1693,7 @@ function cmdClaim(args) {
   // El claim se verifica con la evidencia que dejó `PostToolUse`, no con lo que diga el llamador.
   // Si el orden fue el natural —crear la tarea por MCP y después registrarla— la evidencia ya
   // está y esto no aparece. Si aparece, es porque se reclamó un id que el harness nunca vio.
-  if (!findClaim(readState(cwd), String(taskId))?.verified_at) {
+  if (!findClaim(readState(clave), String(taskId))?.verified_at) {
     say('');
     say(`⚠ Sin evidencia todavía: el harness no registró ninguna llamada MCP sobre ${taskId}.`);
     say('  Si la tarea ya existe, la próxima mutación (comentario o cambio de estado) la verifica.');
@@ -1702,7 +1703,9 @@ function cmdClaim(args) {
 }
 
 function cmdRelease(args) {
-  const cwd = canonicalProjectKey(args.cwd || process.cwd());
+  // `release` tiene que funcionar con el config roto: `loadConfig` degrada a uno vacío, y entonces
+  // la clave es la carpeta misma, que es lo que había antes. Ver `stateKeyFor`.
+  const cwd = stateKeyFor(loadConfig().config, canonicalProjectKey(args.cwd || process.cwd()));
   const state = readState(cwd);
   const claims = activeClaims(state);
   const pedido = args['task-id'] || args.task || args._[0];
@@ -2021,12 +2024,14 @@ function cmdTimer(args) {
 }
 
 function cmdExempt(args) {
-  const cwd = canonicalProjectKey(args.cwd || process.cwd());
+  const carpeta = canonicalProjectKey(args.cwd || process.cwd());
   const { config, ok } = loadConfig();
   if (!ok) {
     err('config ilegible — corré `' + CLI_SHOW + ' doctor`');
     return 1;
   }
+  // La misma clave que lee el candado. Ver `stateKeyFor`.
+  const cwd = stateKeyFor(config, carpeta);
   if (args.clear) {
     const had = clearExemption(cwd);
     say(had ? 'Exención borrada.' : 'No había exención.');

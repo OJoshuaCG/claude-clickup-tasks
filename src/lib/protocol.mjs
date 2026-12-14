@@ -26,7 +26,7 @@ import {
   roleBehaviour,
   DEFAULT_EXEMPTION_HOURS,
 } from './config.mjs';
-import { cliInvocation } from './paths.mjs';
+import { cliInvocation, worktreeRoot } from './paths.mjs';
 import { pendingDeliveries } from './deliveries.mjs';
 import {
   readState,
@@ -84,6 +84,8 @@ export function buildContext(config, cwd, sessionId = null) {
   let evidenceCache;
   let deliveriesCache;
   const state = readState(matchedKey || key);
+  // Dónde trabaja esta sesión: segunda señal de dueño de un reclamo. Ver `claimIsMine`.
+  const worktree = worktreeRoot(cwd);
   // Project overrides win over the global defaults — see OVERRIDABLE in config.mjs for why.
   const defaults = effectiveDefaults(config, entry);
   // La sesión que pregunta decide si una exención vigente es PROPIA o ajena. Ver exemptionStatus.
@@ -101,6 +103,8 @@ export function buildContext(config, cwd, sessionId = null) {
       return orgCache;
     },
     cwd: key,
+    // La raíz del checkout o worktree donde trabaja esta sesión. Ver `worktreeRoot`.
+    worktree,
     project: entry,
     matchedBy,
     matchedKey,
@@ -133,21 +137,21 @@ export function buildContext(config, cwd, sessionId = null) {
     claims: activeClaims(state),
     // Las que ESTA sesion tiene que cerrar. El hook `Stop` exige sobre esto y no sobre `claims`,
     // que es lo que evita que una sesion quede trabada por la tarea de otra. Ver `claimIsMine`.
-    myClaims: claimsOwnedBy(state, sessionId),
+    myClaims: claimsOwnedBy(state, sessionId, worktree),
     // Las de esta sesion sin una sola mutacion MCP registrada, o con trabajo escrito despues de la
     // ultima mutacion. Ver `recordMcpWrite` y `markClaimWork`.
-    unverifiedMine: claimsOwnedBy(state, sessionId).filter(
+    unverifiedMine: claimsOwnedBy(state, sessionId, worktree).filter(
       (c) => !claimVerified(c) || c.unsynced_work === true,
     ),
     // Las que de verdad cubren a ESTA sesion: propias Y con senales de vida dentro de
     // `claim_stale_hours`. Solo estas abren el candado y solo estas se anuncian como "en curso".
     // Un reclamo ajeno o viejo es un huerfano: no dice que alguien este registrando el trabajo.
-    liveMine: claimsOwnedBy(state, sessionId).filter(
+    liveMine: claimsOwnedBy(state, sessionId, worktree).filter(
       (c) => !claimStale(state, c, defaults.claim_stale_hours),
     ),
     orphanClaims: activeClaims(state).filter(
       (c) =>
-        !claimsOwnedBy(state, sessionId).includes(c) ||
+        !claimsOwnedBy(state, sessionId, worktree).includes(c) ||
         claimStale(state, c, defaults.claim_stale_hours),
     ),
     // El cronómetro que ESTA herramienta vio arrancar, y si las horas van a ir a nombre de quien
