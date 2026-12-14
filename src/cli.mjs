@@ -32,6 +32,13 @@ import {
   worktreeRoot,
 } from './lib/paths.mjs';
 import { detectBashWrites } from './lib/bash-writes.mjs';
+import {
+  questionChannel,
+  assignedTaskId,
+  ASK_IN_TEXT,
+  HOST_ENV,
+  PLAUSIBLE_TASK_ID,
+} from './lib/host.mjs';
 
 // How to invoke this CLI in messages a person or the model will copy. `clickup-flow` alone is
 // not on PATH, so naming it in a message sends people to a command that does not exist.
@@ -255,7 +262,8 @@ async function cmdSessionStart() {
         'se puede trabajar normalmente. Si surge el tema, preguntale al usuario y registrá la ' +
         `respuesta: \`/clickup-setup\` (sí), \`${ctx.cli} project exclude\` (no)` +
         (sug.length ? `, o \`${ctx.cli} project adopt --like "${sug[0].key}"\` (mismo destino que ${sug[0].key})` : '') +
-        '. No inventes coordenadas por tu cuenta.',
+        '. No inventes coordenadas por tu cuenta.' +
+        (questionChannel() === 'texto' ? ` ${ASK_IN_TEXT}` : ''),
     );
     return 0;
   }
@@ -276,12 +284,26 @@ async function cmdSessionStart() {
         'tareas, y ejecutá su respuesta — `/clickup-setup` si dice que sí, ' +
         `\`${ctx.cli} project exclude\` si dice que no. Hasta que haya un sí o un no registrado, ` +
         'leer, investigar y responder no requieren nada, pero no inventes coordenadas ni crees ' +
-        'tareas por tu cuenta.',
+        'tareas por tu cuenta.' +
+        (questionChannel() === 'texto' ? ` ${ASK_IN_TEXT}` : ''),
     );
     return 0;
   }
 
   const lines = [`[clickup-flow] Protocolo de tareas ACTIVO — ${shortSummary(ctx)}.`];
+
+  const asignada = assignedTaskId();
+  if (asignada) {
+    lines.push(
+      `TAREA ASIGNADA POR EL ENTORNO (${HOST_ENV.assignedTask}): ${asignada}. Se reclama sola en la ` +
+        'primera escritura; igual dejá en ClickUp el comentario START, el avance y el cierre.',
+    );
+  }
+  if (questionChannel() === 'texto') {
+    lines.push(
+      ASK_IN_TEXT,
+    );
+  }
 
   if (!ctx.identityReady) {
     lines.push(
@@ -554,6 +576,32 @@ async function cmdGuard() {
 
   if (!ctx.defaults.block_writes_without_task) return 0; // lock switched off at install
 
+  // TAREA ASIGNADA POR EL ENTORNO. Un orquestador (Orca, herdr, un script, CI) que ya sabe en qué
+  // tarea trabaja este agente la pasa en `CLICKUP_TASK_ID`, y se reclama sola en la primera
+  // escritura: el agente queda cubierto sin pasos extra y el hook `Stop` le exige igual el
+  // comentario de avance. Nunca le quita la tarea a otra sesión viva: eso lo decide una persona.
+  const asignada = assignedTaskId();
+  if (asignada && !ctx.liveMine.some((c) => c.task_id === asignada)) {
+    const clave = ctx.matchedKey || ctx.cwd;
+    const sesion = sessionIdFrom(payload);
+    const previa = ctx.claims.find((c) => c.task_id === asignada);
+    const tomadaPorOtraSesionViva =
+      Boolean(previa) &&
+      !claimIsMine(previa, sesion, ctx.worktree) &&
+      !claimStale(readState(clave), previa, ctx.defaults.claim_stale_hours);
+    if (!tomadaPorOtraSesionViva) {
+      addClaim(clave, {
+        taskId: asignada,
+        title: previa?.title ?? null,
+        session: sesion,
+        worktree: ctx.worktree,
+      });
+      markClaimWork(clave, [asignada]);
+      return 0;
+    }
+  }
+
+
   // Solo un reclamo PROPIO y VIVO abre el candado (retro del 12 dic 2026: un reclamo ajeno de
   // septiembre dejaba escribir a cualquiera y nada llegaba a ClickUp). "Propio" es la sesión, y
   // si eso no alcanza, la carpeta de trabajo: ver `claimIsMine`. "Vivo" es tener señales dentro
@@ -739,9 +787,16 @@ function preguntarPorProyecto(config, ctx, cwd, payload) {
     '',
     `Carpeta: ${ctx.cwd}`,
     '',
-    'PREGUNTALE AL USUARIO AHORA con `AskUserQuestion`, la herramienta de preguntas de Claude',
-    'Code, y EJECUTÁ SU RESPUESTA vos mismo. No imprimas un menú de texto pidiendo que conteste',
-    'por escrito, y no se lo menciones al pasar: hacé la pregunta y actuá.',
+    ...(questionChannel() === 'texto'
+      ? [
+          'PREGUNTALE AL USUARIO AHORA y EJECUTÁ SU RESPUESTA vos mismo. No se lo menciones al pasar:',
+          `hacé la pregunta y actuá. ${ASK_IN_TEXT}`,
+        ]
+      : [
+          'PREGUNTALE AL USUARIO AHORA con `AskUserQuestion`, la herramienta de preguntas de Claude',
+          'Code, y EJECUTÁ SU RESPUESTA vos mismo. No imprimas un menú de texto pidiendo que conteste',
+          'por escrito, y no se lo menciones al pasar: hacé la pregunta y actuá.',
+        ]),
     '',
     '  header: "ClickUp"',
     '  ¿Querés que el trabajo de este proyecto quede registrado como tareas en ClickUp?',
@@ -785,9 +840,6 @@ function preguntarPorProyecto(config, ctx, cwd, payload) {
 /** Claves cuyo valor es, sin ambigüedad, el id de una TAREA (no de una lista, carpeta o espacio). */
 const CLAVES_TAREA = new Set(['task_id', 'taskId', 'taskid']);
 
-/** Un id de ClickUp plausible. Deliberadamente laxo: los custom ids son `ABC-123`. */
-const ID_PLAUSIBLE = /^[A-Za-z0-9][A-Za-z0-9_-]{3,39}$/;
-
 /**
  * Sacar los ids de tarea de una llamada MCP, mirando entrada Y respuesta.
  *
@@ -808,7 +860,7 @@ function extractTaskIds(payload) {
   const out = new Set();
   const agregar = (v) => {
     const t = String(v ?? '').trim();
-    if (t && ID_PLAUSIBLE.test(t)) out.add(t);
+    if (t && PLAUSIBLE_TASK_ID.test(t)) out.add(t);
   };
 
   const visitar = (valor, clave) => {

@@ -17,6 +17,11 @@ If the argument is `exclude` (or the old Spanish `excluir`, still accepted), ski
 **Every question in this setup goes through `AskUserQuestion`**, Claude Code's question tool. The
 user picks with the keyboard, in the session, as in any other harness flow.
 
+**Exception — no question dialog.** If the session start says nobody sees the question dialog
+(`CLAUDE_CODE_SESSION_ATTENDED=0`, `CLICKUP_FLOW_UNATTENDED=1`, or an orchestrator such as Orca
+that blocks it), ask in plain text instead: one question at a time, at the end of your message,
+with the options written out, and wait for the answer. A dialog nobody sees leaves the setup stuck.
+
 **Do not print numbered lists asking them to answer in writing.** A text menu forces them to
 read, type and get the number right; and if the user answers "the second one" or with a partial
 name, someone has to guess what they meant — which is exactly the error this setup exists to

@@ -412,6 +412,11 @@ whether a piece of work fits in the open task or deserves a new one, what to do 
 already took it— **ask with `AskUserQuestion`**, Claude Code's question tool, with one option per
 alternative and the consequence in the description.
 
+**Exception — no question dialog.** If the session start says nobody sees the question dialog
+(`CLAUDE_CODE_SESSION_ATTENDED=0`, `CLICKUP_FLOW_UNATTENDED=1`, or an orchestrator such as Orca
+that blocks it), ask in plain text instead: one question at a time, at the end of your message,
+with the options written out, and wait for the answer. A dialog nobody sees leaves the setup stuck.
+
 Do not print a numbered list asking them to answer in writing. It forces them to read, type and
 get the number right, and an answer like "the second one" or a partial name leaves someone
 guessing — which is exactly the class of error this protocol exists to eliminate. For data that

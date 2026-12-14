@@ -28,6 +28,7 @@ import {
 } from './config.mjs';
 import { cliInvocation, worktreeRoot } from './paths.mjs';
 import { pendingDeliveries } from './deliveries.mjs';
+import { questionChannel, ASK_IN_TEXT } from './host.mjs';
 import {
   readState,
   exemptionStatus,
@@ -1390,8 +1391,12 @@ function renderPending(ctx) {
   }
 
   out.push(
-    'Hacele la pregunta con `AskUserQuestion` —la UI de preguntas de Claude Code, no un menú de',
-    'texto— y **ejecutá su respuesta vos mismo**:',
+    ...(questionChannel() === 'texto'
+      ? [`${ASK_IN_TEXT} Después **ejecutá su respuesta vos mismo**:`]
+      : [
+          'Hacele la pregunta con `AskUserQuestion` —la UI de preguntas de Claude Code, no un menú de',
+          'texto— y **ejecutá su respuesta vos mismo**:',
+        ]),
     '',
     `1. **Sí** → corré \`/clickup-setup\` (pregunta la lista destino y el modo de trabajo).`,
     `2. **No** → corré \`${ctx.cli} project exclude --reason "<lo que dijo>"\``,
