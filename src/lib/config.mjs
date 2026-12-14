@@ -703,14 +703,21 @@ export function resolveProject(config, dir) {
   // ruta con el mismo remote es el MISMO proyecto, y arrastrar su `snoozed_until` evita
   // preguntar dos veces por lo mismo. Un excluido no se propaga: "no quiero ClickUp en ese
   // checkout" no debería contagiarse a los demás clones.
+  //
+  // `git_remote_aliases`: los otros remotes del mismo repo (un fork, un mirror, la organización
+  // vieja). Se agregan con `project add-remote`.
+  const remotesDe = (entry) => [
+    entry.git_remote,
+    ...(Array.isArray(entry.git_remote_aliases) ? entry.git_remote_aliases : []),
+  ].filter(Boolean);
   const withRemote = Object.entries(projects).filter(
-    ([, entry]) => entry && entry.git_remote && entry.mode !== MODES.EXCLUDED,
+    ([, entry]) => entry && remotesDe(entry).length && entry.mode !== MODES.EXCLUDED,
   );
   if (withRemote.length) {
     const remote = gitRemote(dir);
     if (remote) {
       for (const [candidate, entry] of withRemote) {
-        if (entry.git_remote === remote) return hit(entry, 'remote', candidate);
+        if (remotesDe(entry).includes(remote)) return hit(entry, 'remote', candidate);
       }
     }
   }

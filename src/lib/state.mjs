@@ -625,6 +625,25 @@ export function removeClaim(projectDir, taskId) {
   return salido;
 }
 
+/**
+ * Pasar un reclamo, TAL CUAL, al estado de otro proyecto. Devuelve `false` si ahí ya había un
+ * reclamo de esa tarea, y entonces no toca nada.
+ *
+ * Existe para `gc`: antes de `stateKeyFor`, un reclamo hecho desde un worktree quedaba guardado
+ * bajo la carpeta del worktree, donde el candado nunca lo busca. Se copia entero, no se rearma con
+ * `addClaim`, porque `addClaim` pierde `verified_at` y la sesión quedaría debiendo un registro que
+ * ya hizo. Si el destino ya tiene esa tarea, gana el destino: es el que el candado viene leyendo.
+ */
+export function adoptClaim(projectDir, claim) {
+  const id = claim?.task_id ? String(claim.task_id) : null;
+  if (!id) return false;
+  const state = readState(projectDir);
+  if (findClaim(state, id)) return false;
+  state.claims = [...activeClaims(state), { ...claim, task_id: id }];
+  writeState(projectDir, state);
+  return true;
+}
+
 /** Soltar TODAS las tareas del proyecto. Devuelve cuantas habia. Solo para limpieza explicita. */
 export function clearAllClaims(projectDir) {
   const state = readState(projectDir);

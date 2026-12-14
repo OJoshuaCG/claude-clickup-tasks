@@ -32,6 +32,7 @@ import {
   worktreeRoot,
 } from './lib/paths.mjs';
 import { detectBashWrites } from './lib/bash-writes.mjs';
+import { planGc, applyGc, DEFAULT_GC_DAYS, GC_ACTIONS, GC_LOG_FILE } from './lib/gc.mjs';
 import {
   questionChannel,
   assignedTaskId,
@@ -63,6 +64,7 @@ import {
   gitEmail,
   resolveProject,
   stateKeyFor,
+  normaliseRemote,
   effectiveDefaults,
   suggestFromOrg,
   DEFAULT_EXEMPTION_HOURS,
@@ -2396,6 +2398,32 @@ function cmdProject(args) {
     return 0;
   }
 
+  if (sub === 'add-remote') {
+    // Un repo que vive en dos remotes (un fork, un mirror, un cambio de organización) es UN
+    // proyecto. Sin el alias, el clon del otro remote pregunta de nuevo o guarda su estado aparte.
+    const remote = args.remote && args.remote !== true ? normaliseRemote(args.remote) : '';
+    if (!remote) {
+      err('Falta --remote <url>: la URL del otro remote, como la muestra `git remote -v`.');
+      return 1;
+    }
+    const { entry, matchedKey } = resolveProject(config, cwd);
+    if (!entry || !matchedKey) {
+      err(`Esta carpeta no está registrada: ${cwd}. Configurala primero con /clickup-setup.`);
+      return 1;
+    }
+    const aliases = Array.isArray(entry.git_remote_aliases) ? entry.git_remote_aliases : [];
+    if (remote === entry.git_remote || aliases.includes(remote)) {
+      say(`Ya estaba: ${remote} → ${matchedKey}`);
+      return 0;
+    }
+    entry.git_remote_aliases = [...aliases, remote];
+    entry.updated_at = new Date().toISOString();
+    saveConfig(config);
+    say(`Alias agregado: ${remote} → ${matchedKey}`);
+    say('Los clones y worktrees con ese remote usan este proyecto y su estado.');
+    return 0;
+  }
+
   if (sub === 'forget') {
     const key = canonicalProjectKey(cwd);
     if (!config.projects?.[key]) {
@@ -3235,6 +3263,7 @@ function cmdDoctor(args = { _: [] }) {
         lines.push(`                … y ${reclamosViejos.length - DOCTOR_MAX_CLAIMS_LISTED} más`);
       }
       lines.push(`                → en cada proyecto: \`${CLI_SHOW} release --task-id <id> --force\``);
+      lines.push(`                → o todos de una vez: \`${CLI_SHOW} gc --dry-run\` y después \`gc\``);
       problems++;
     }
 
@@ -3281,6 +3310,58 @@ function err(msg) {
   process.stderr.write(`${msg}\n`);
 }
 
+/**
+ * `gc`: soltar reclamos abandonados, mover los mal guardados y borrar altas pendientes huérfanas.
+ * Con `--dry-run` solo muestra el plan. Ver `src/lib/gc.mjs`.
+ */
+function cmdGc(args) {
+  const { config, ok } = loadConfig();
+  if (!ok) {
+    err('config ilegible');
+    return 1;
+  }
+  const diasPedidos = args.days === undefined ? DEFAULT_GC_DAYS : Number(args.days);
+  if (!Number.isFinite(diasPedidos) || diasPedidos <= 0) {
+    err(`--days tiene que ser un número mayor que 0 (por defecto ${DEFAULT_GC_DAYS}).`);
+    return 1;
+  }
+  const keep =
+    args.keep && args.keep !== true
+      ? String(args.keep)
+          .split(',')
+          .map((id) => id.trim())
+          .filter(Boolean)
+      : [];
+  const soloMostrar = truthy(args['dry-run']);
+
+  const plan = planGc(config, { days: diasPedidos, keep });
+  const describir = (a) => {
+    if (a.action === GC_ACTIONS.forgetPending) return `${a.action}  ${a.projectKey} — ${a.reason}`;
+    const destino = a.action === GC_ACTIONS.move ? ` → ${a.detail}` : a.detail ? ` (${a.detail})` : '';
+    return `${a.action}  ${a.taskId} en ${a.stateKey} — ${a.reason}${destino}`;
+  };
+
+  if (!plan.length) {
+    say('Nada que limpiar.');
+    return 0;
+  }
+  if (soloMostrar) {
+    say(`Plan (no se cambió nada; corré sin --dry-run para aplicarlo):`);
+    for (const a of plan) say(`  ${describir(a)}`);
+    return 0;
+  }
+
+  const hechas = applyGc(config, plan);
+  if (hechas.some((a) => a.action === GC_ACTIONS.forgetPending && a.done)) saveConfig(config);
+  for (const a of hechas) {
+    const marca = a.action === GC_ACTIONS.keep ? '=' : a.done ? '✓' : '✗ no se pudo (el destino ya tenía esa tarea)';
+    say(`  ${marca} ${describir(a)}`);
+  }
+  say(`Registro: ${path.join(statePath(), GC_LOG_FILE)}`);
+  say('Esto solo limpia el estado local: las tareas en ClickUp quedan como estaban.');
+  return 0;
+}
+
 const USAGE = `' + CLI_SHOW + ' — protocolo de tareas de ClickUp para Claude Code
 
 Uso: clickup-flow <comando> [opciones]
@@ -3292,6 +3373,9 @@ Trabajo diario
   release --task-id <id>      Suelta ESA tarea (al cerrar o al retirarse).
                               El id es obligatorio si hay más de una activa.
   release --all               Suelta todas las de este proyecto
+  gc [--days N] [--keep id,id] [--dry-run]
+      Suelta reclamos de carpetas borradas o sin actividad hace N días (${DEFAULT_GC_DAYS} por defecto),
+      mueve los guardados bajo un worktree a su proyecto y borra altas pendientes huérfanas.
   exempt --reason "<motivo>" [--hours N] | exempt --clear
       Cubre ESE motivo y ESTA sesión. Otra sesión la vuelve a declarar o reclama tarea.
       Sin --hours dura ${duracionHoras(DEFAULT_EXEMPTION_HOURS)}; el techo de --hours es ${MAX_EXEMPTION_HOURS}h.
@@ -3301,7 +3385,8 @@ Trabajo diario
       clear     olvida el reloj local (NO lo para en ClickUp)
 
 Configuración
-  project show | list | set | adopt | snooze | exclude | forget
+  project show | list | set | adopt | snooze | exclude | forget | add-remote
+      add-remote --remote <url>   otro remote del mismo repo (fork, mirror) usa este proyecto
       adopt --like <ruta>         copia el destino de otro proyecto ya configurado
       snooze [--days N]           pospone la pregunta de alta en esta carpeta
       set acepta, además de las coordenadas, overrides por proyecto:
@@ -3352,6 +3437,8 @@ async function main() {
       return cmdClaim(args);
     case 'release':
       return cmdRelease(args);
+    case 'gc':
+      return cmdGc(args);
     case 'exempt':
       return cmdExempt(args);
     case 'timer':

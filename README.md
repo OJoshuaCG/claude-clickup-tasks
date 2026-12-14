@@ -512,9 +512,25 @@ otra persona descubra el trabajo duplicado en el merge.
 | `clickup-flow timer verify --user-id <id>` | Registra de quién es el token. **Sin esto el cronómetro no arranca** |
 | `/clickup-setup` | Configura (o excluye, o reactiva) **este** proyecto |
 | `/clickup-config` | Identidad, preferencias globales, proyectos registrados, diagnóstico |
+| `clickup-flow gc --dry-run` | Muestra qué limpiaría: reclamos de carpetas borradas o sin actividad hace 3 días (`--days N`), reclamos guardados bajo un worktree, altas pendientes sin carpeta. `--keep id,id` protege tareas |
+| `clickup-flow gc` | Lo aplica y lo anota en `state/_gc-log.jsonl`. Solo toca el estado local, no ClickUp |
+| `clickup-flow project add-remote --remote <url>` | Otro remote del mismo repo (fork, mirror) usa este proyecto y su estado |
 
 Los comandos y la skill están en inglés desde la v1.1. Los nombres viejos de los subcomandos
 (`/task fin`, `pausa`, `bloqueo`, `bloqueos`, `estado`) se siguen aceptando como alias.
+
+### Funciona en cualquier entorno: Claude Code, Orca, herdr u otro
+
+No se reconoce a ningún programa por su nombre: se leen tres variables de entorno genéricas.
+
+| Variable | Efecto |
+| --- | --- |
+| `CLICKUP_FLOW_UNATTENDED=1` | Las preguntas se hacen en texto, al final del mensaje, en vez de con el diálogo de preguntas. `=0` fuerza el diálogo. Gana sobre la siguiente |
+| `CLAUDE_CODE_SESSION_ATTENDED=0` | La pone Claude Code cuando nadie mira el diálogo (Orca, por ejemplo): mismo efecto que la anterior |
+| `CLICKUP_TASK_ID=<id>` | La tarea que asignó el orquestador. Se reclama sola en la primera escritura, salvo que otra sesión viva ya la tenga. El START, el avance y el cierre en ClickUp se siguen exigiendo |
+
+Los reclamos hechos desde un `git worktree` se guardan en el proyecto registrado (se reconoce por
+el remote), y el worktree enlazado es dueño de su reclamo aunque la sesión cambie.
 
 ### Idioma y público de lo que se escribe en ClickUp
 
