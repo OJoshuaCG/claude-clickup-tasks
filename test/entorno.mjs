@@ -181,6 +181,19 @@ check('solo se acepta un id que parece de ClickUp', () => {
   assert(H.assignedTaskId({}) === null, 'inventó una tarea');
 });
 
+check('un valor de relleno de una plantilla no se toma por una tarea', () => {
+  for (const relleno of ['null', 'NULL', 'undefined', 'none', 'true', 'false', 'TODO', 'changeme']) {
+    assert(H.assignedTaskId({ CLICKUP_TASK_ID: relleno }) === null, `aceptó "${relleno}" como tarea`);
+  }
+});
+
+check('con CLICKUP_TASK_ID=undefined el candado sigue pidiendo tarea', () => {
+  limpiar();
+  const r = editar(PROJ, { CLICKUP_TASK_ID: 'undefined' });
+  assert(r.code === 2, `abrió el candado con un reclamo falso (exit ${r.code})`);
+  assert(!S.findClaim(S.readState(PROJ), 'undefined'), 'reclamó la tarea "undefined"');
+});
+
 check('con CLICKUP_TASK_ID, la primera escritura reclama esa tarea y deja escribir', () => {
   limpiar();
   const r = editar(PROJ, { CLICKUP_TASK_ID: 'TAREA-ENV1' });

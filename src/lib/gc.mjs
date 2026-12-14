@@ -19,10 +19,15 @@ import {
   claimActivityAt,
   removeClaim,
   adoptClaim,
+  clearSyncFailed,
+  clearTimer,
+  timerStatus,
 } from './state.mjs';
 
 /** Días sin actividad desde los que un reclamo se da por abandonado. */
 export const DEFAULT_GC_DAYS = 3;
+/** Menos de un día ya no es "abandonado": es alguien que paró a almorzar. */
+export const MIN_GC_DAYS = 1;
 const HOURS_PER_DAY = 24;
 
 /** Registro de lo que `gc` cambió, una línea JSON por acción. El `_` lo saca de `listStateFiles`. */
@@ -40,6 +45,7 @@ export const GC_REASONS = Object.freeze({
   inactive: 'sin actividad',
   misfiled: 'guardado bajo la carpeta del worktree, donde el candado no lo lee',
   protectedByUser: 'protegido con --keep',
+  unreadableDate: 'sin fecha legible: no se puede saber si está abandonado, revisalo a mano',
   notAProject: 'no es un proyecto',
 });
 
@@ -99,6 +105,10 @@ export function planGc(config, { days = DEFAULT_GC_DAYS, keep = [] } = {}) {
           reason: GC_REASONS.folderGone,
           detail: carpetaDelReclamo,
         });
+      } else if (!claimActivityAt(estado, reclamo)) {
+        // `claimStale` da por vencido lo que no tiene fecha (para no trabar una tarea por un
+        // timestamp roto), pero eso no prueba abandono: soltarlo con "N días" sería mentir.
+        acciones.push({ ...base, action: GC_ACTIONS.keep, reason: GC_REASONS.unreadableDate });
       } else if (claimStale(estado, reclamo, horasLimite)) {
         acciones.push({
           ...base,
@@ -113,6 +123,7 @@ export function planGc(config, { days = DEFAULT_GC_DAYS, keep = [] } = {}) {
           reason: GC_REASONS.misfiled,
           detail: claveCorrecta,
           claim: reclamo,
+          writes: (estado.mcp?.writes ?? []).filter((w) => w?.task_id === reclamo.task_id),
         });
       }
     }
@@ -146,11 +157,18 @@ export function applyGc(config, acciones, { now = new Date() } = {}) {
     let hecha = false;
     if (accion.action === GC_ACTIONS.release) {
       hecha = Boolean(removeClaim(accion.stateKey, accion.taskId));
+      // Lo mismo que hace `release`: la deuda y el cronómetro parado de esa tarea se van con ella.
+      // Sin esto el candado seguiría bloqueando por una tarea que ya nadie tiene.
+      if (hecha) {
+        clearSyncFailed(accion.stateKey, accion.taskId);
+        const reloj = timerStatus(readState(accion.stateKey));
+        if (!reloj.running && reloj.taskId === accion.taskId) clearTimer(accion.stateKey);
+      }
     } else if (accion.action === GC_ACTIONS.move) {
       // La carpeta de origen pasa a ser la del reclamo: es la segunda señal de dueño que usa
       // `claimIsMine`, y sin ella la sesión del worktree dejaría de reconocer su propio reclamo.
       const carpetaDeOrigen = accion.claim.worktree || worktreeRoot(accion.stateKey) || accion.stateKey;
-      hecha = adoptClaim(accion.detail, { ...accion.claim, worktree: carpetaDeOrigen });
+      hecha = adoptClaim(accion.detail, { ...accion.claim, worktree: carpetaDeOrigen }, accion.writes ?? []);
       if (hecha) removeClaim(accion.stateKey, accion.taskId);
     } else if (accion.action === GC_ACTIONS.forgetPending) {
       hecha = Boolean(config.projects?.[accion.projectKey]);
@@ -163,8 +181,8 @@ export function applyGc(config, acciones, { now = new Date() } = {}) {
   if (registrables.length) {
     fs.mkdirSync(statePath(), { recursive: true });
     const lineas = registrables.map((a) => {
-      const { claim, ...sinElReclamoEntero } = a;
-      return JSON.stringify({ at: now.toISOString(), ...sinElReclamoEntero });
+      const { claim, writes, ...resumen } = a;
+      return JSON.stringify({ at: now.toISOString(), ...resumen });
     });
     fs.appendFileSync(path.join(statePath(), GC_LOG_FILE), `${lineas.join('\n')}\n`, 'utf8');
   }

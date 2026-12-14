@@ -175,12 +175,48 @@ check('una mutación reciente en ClickUp cuenta como actividad', () => {
   assert(S.findClaim(S.readState(PRINCIPAL), 'GC-VIGENTE'), 'soltó una tarea comentada ayer');
 });
 
-check('--days rechaza cero, negativos y texto', () => {
+check('--days rechaza cero, negativos, texto y menos de un día', () => {
   limpiarTodo();
-  for (const valor of ['0', '-2', 'tres']) {
+  for (const valor of ['0', '-2', 'tres', '0.01']) {
     const r = cli(['gc', '--days', valor]);
     assert(r.code === 1 && /--days/.test(r.err), `aceptó --days ${valor} (exit ${r.code})`);
   }
+});
+
+check('--days sin valor falla en vez de cortar a un día en silencio', () => {
+  limpiarTodo();
+  S.addClaim(PRINCIPAL, { taskId: 'GC-DOS-DIAS', session: 'sesion-a', claimedAt: haceDias(2) });
+  const r = cli(['gc', '--days']);
+  assert(r.code === 1 && /--days/.test(r.err), `aceptó --days sin valor (exit ${r.code})`);
+  assert(S.findClaim(S.readState(PRINCIPAL), 'GC-DOS-DIAS'), 'soltó un reclamo con un --days vacío');
+});
+
+check('un reclamo sin fecha legible no se da por inactivo: se conserva y se informa', () => {
+  limpiarTodo();
+  S.addClaim(PRINCIPAL, { taskId: 'GC-SIN-FECHA', session: 'sesion-a', claimedAt: 'no-es-fecha' });
+  const r = cli(['gc', '--days', '30']);
+  assert(S.findClaim(S.readState(PRINCIPAL), 'GC-SIN-FECHA'), 'soltó un reclamo sin fecha como inactivo');
+  assert(/GC-SIN-FECHA/.test(r.out) && /fecha/.test(r.out), 'no avisó del reclamo sin fecha');
+});
+
+check('al soltar un reclamo abandonado también se va su deuda de sincronización', () => {
+  limpiarTodo();
+  S.addClaim(PRINCIPAL, { taskId: 'GC-DEUDA', session: 'sesion-a', claimedAt: haceDias(5) });
+  S.setSyncFailed(PRINCIPAL, { taskId: 'GC-DEUDA', reason: 'se cerró sin registrar' });
+  S.setSyncFailed(PRINCIPAL, { taskId: 'OTRA-DEUDA', reason: 'de otra tarea' });
+  cli(['gc', '--days', '3']);
+  const deudas = S.readState(PRINCIPAL).sync_failed.map((d) => d.task_id);
+  assert(!deudas.includes('GC-DEUDA'), 'quedó la deuda de una tarea que ya nadie tiene');
+  assert(deudas.includes('OTRA-DEUDA'), 'borró la deuda de otra tarea');
+});
+
+check('al soltarlo se borra su cronómetro parado, no el de otra tarea', () => {
+  limpiarTodo();
+  S.addClaim(PRINCIPAL, { taskId: 'GC-RELOJ', session: 'sesion-a', claimedAt: haceDias(5) });
+  S.recordTimerEvent(PRINCIPAL, { tool: 'clickup_start_time_tracking', taskId: 'GC-RELOJ', at: haceDias(5), running: true });
+  S.recordTimerEvent(PRINCIPAL, { tool: 'clickup_stop_time_tracking', taskId: 'GC-RELOJ', at: haceDias(5), running: false });
+  cli(['gc', '--days', '3']);
+  assert(!S.readState(PRINCIPAL).timer, 'quedó el registro del cronómetro de una tarea soltada');
 });
 
 console.log('\nRECLAMOS GUARDADOS BAJO EL WORKTREE\n');
@@ -199,7 +235,22 @@ check('mueve el reclamo al proyecto registrado sin perder su verificación', () 
   assert(movido.verified_at, 'perdió la verificación: la sesión quedaría debiendo un registro hecho');
 });
 
+check('el reclamo movido conserva sus mutaciones: release lo suelta sin --force', () => {
+  limpiarTodo();
+  // Con el hook de evidencia funcionando, `release` exige ver mutaciones antes de soltar.
+  S.markEvidenceSeen();
+  S.addClaim(WORKTREE, { taskId: 'GC-EVID', title: 'con avance registrado', session: 'sesion-wt' });
+  S.recordMcpWrite(WORKTREE, { tool: 'clickup_create_task_comment', taskId: 'GC-EVID' });
+  cli(['gc']);
+  const r = cli(['release', '--task-id', 'GC-EVID'], { cwd: WORKTREE, session: 'sesion-wt' });
+  assert(r.code === 0, `release pidió --force tras el movimiento: ${r.err.split('\n')[0]}`);
+  assert(!S.findClaim(S.readState(PRINCIPAL), 'GC-EVID'), 'el reclamo no se soltó');
+});
+
 check('después de moverlo, la sesión del worktree sigue pudiendo escribir', () => {
+  limpiarTodo();
+  S.addClaim(WORKTREE, { taskId: 'GC-WT', title: 'desde el worktree', session: 'sesion-wt' });
+  cli(['gc']);
   const r = cli(['guard'], {
     cwd: WORKTREE,
     session: 'sesion-wt',
@@ -221,6 +272,22 @@ check('si el proyecto ya tiene esa tarea, no la pisa y lo informa', () => {
   assert(/no se pudo/.test(r.out), 'no informó el conflicto');
   assert(S.findClaim(S.readState(PRINCIPAL), 'GC-DOBLE').session === 'sesion-principal', 'pisó el reclamo del proyecto');
   assert(S.findClaim(S.readState(WORKTREE), 'GC-DOBLE'), 'borró el reclamo que no pudo mover');
+});
+
+check('release en un worktree con un reclamo mal guardado sugiere gc', () => {
+  limpiarTodo();
+  S.addClaim(PRINCIPAL, { taskId: 'GC-OTRA-VIVA', session: 'sesion-principal' });
+  S.addClaim(WORKTREE, { taskId: 'GC-VIEJO-WT', session: 'sesion-wt' });
+  const r = cli(['release', '--task-id', 'GC-VIEJO-WT'], { cwd: WORKTREE, session: 'sesion-wt' });
+  assert(r.code === 1 && /\bgc\b/.test(r.err), `no sugirió gc: ${r.err.slice(0, 200)}`);
+});
+
+check('timer clear desde un worktree borra el cronómetro que el hook guardó en el proyecto', () => {
+  limpiarTodo();
+  S.recordTimerEvent(PRINCIPAL, { tool: 'clickup_start_time_tracking', taskId: 'GC-T', running: true });
+  const r = cli(['timer', 'clear'], { cwd: WORKTREE });
+  assert(/borrado/.test(r.out), `no encontró el cronómetro: ${r.out.split('\n')[0]}`);
+  assert(!S.readState(PRINCIPAL).timer, 'el cronómetro sigue anotado en el proyecto');
 });
 
 console.log('\nALTAS PENDIENTES HUÉRFANAS\n');

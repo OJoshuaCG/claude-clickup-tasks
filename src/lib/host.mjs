@@ -58,8 +58,27 @@ export function questionChannel(env = process.env) {
  */
 export function assignedTaskId(env = process.env) {
   const value = String(env?.[HOST_ENV.assignedTask] ?? '').trim();
-  return PLAUSIBLE_TASK_ID.test(value) ? value : null;
+  if (!PLAUSIBLE_TASK_ID.test(value)) return null;
+  // Una plantilla de orquestador sin tarea suele exportar `null` o `undefined` como texto. Tienen
+  // forma de id, pero reclamarlas abriría el candado con un reclamo que no apunta a nada.
+  if (PLACEHOLDER_TASK_IDS.has(value.toLowerCase())) return null;
+  return value;
 }
+
+const PLACEHOLDER_TASK_IDS = new Set([
+  'null',
+  'undefined',
+  'none',
+  'true',
+  'false',
+  'todo',
+  'tbd',
+  'changeme',
+  'task',
+  'taskid',
+  'task_id',
+  'clickup_task_id',
+]);
 
 /**
  * La regla para preguntar cuando no hay diálogo de preguntas (`questionChannel() === 'texto'`).

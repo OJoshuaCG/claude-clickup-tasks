@@ -32,7 +32,7 @@ import {
   worktreeRoot,
 } from './lib/paths.mjs';
 import { detectBashWrites } from './lib/bash-writes.mjs';
-import { planGc, applyGc, DEFAULT_GC_DAYS, GC_ACTIONS, GC_LOG_FILE } from './lib/gc.mjs';
+import { planGc, applyGc, DEFAULT_GC_DAYS, MIN_GC_DAYS, GC_ACTIONS, GC_LOG_FILE } from './lib/gc.mjs';
 import {
   questionChannel,
   assignedTaskId,
@@ -602,7 +602,6 @@ async function cmdGuard() {
       return 0;
     }
   }
-
 
   // Solo un reclamo PROPIO y VIVO abre el candado (retro del 12 dic 2026: un reclamo ajeno de
   // septiembre dejaba escribir a cualquiera y nada llegaba a ClickUp). "Propio" es la sesión, y
@@ -1820,6 +1819,8 @@ function cmdRelease(args) {
   const current = pedido ? findClaim(state, pedido) : claims[0];
 
   if (!current) {
+    const carpeta = canonicalProjectKey(args.cwd || process.cwd());
+    const reclamoMalGuardado = carpeta !== cwd && Boolean(findClaim(readState(carpeta), pedido));
     err(
       [
         `No hay ningún claim para ${pedido} en este proyecto.`,
@@ -1828,7 +1829,13 @@ function cmdRelease(args) {
         ...inventario(),
         '',
         'Si esa tarea es de otro proyecto, corré el release desde su carpeta.',
-      ].join('\n'),
+        // Versiones anteriores guardaban el reclamo bajo la carpeta del worktree; `gc` lo mueve.
+        reclamoMalGuardado
+          ? `Está guardada bajo esta carpeta por una versión anterior: corré \`${cli} gc\` y repetí el release.`
+          : null,
+      ]
+        .filter((linea) => linea !== null)
+        .join('\n'),
     );
     return 1;
   }
@@ -2039,7 +2046,8 @@ function cmdTimer(args) {
   }
 
   if (sub === 'clear') {
-    const had = clearTimer(cwd);
+    // La misma clave que usan los hooks al anotar el cronómetro: ver `stateKeyFor`.
+    const had = clearTimer(stateKeyFor(config, cwd));
     say(
       had
         ? 'Registro local del cronómetro borrado. Ojo: esto NO para el reloj en ClickUp.'
@@ -3320,9 +3328,11 @@ function cmdGc(args) {
     err('config ilegible');
     return 1;
   }
-  const diasPedidos = args.days === undefined ? DEFAULT_GC_DAYS : Number(args.days);
-  if (!Number.isFinite(diasPedidos) || diasPedidos <= 0) {
-    err(`--days tiene que ser un número mayor que 0 (por defecto ${DEFAULT_GC_DAYS}).`);
+  // `--days` sin valor llega como `true`, y `Number(true)` es 1: sin este chequeo, un valor
+  // perdido en un script soltaría todo reclamo quieto desde ayer.
+  const diasPedidos = args.days === undefined ? DEFAULT_GC_DAYS : args.days === true ? NaN : Number(args.days);
+  if (!Number.isFinite(diasPedidos) || diasPedidos < MIN_GC_DAYS) {
+    err(`--days tiene que ser un número de al menos ${MIN_GC_DAYS} (por defecto ${DEFAULT_GC_DAYS}).`);
     return 1;
   }
   const keep =

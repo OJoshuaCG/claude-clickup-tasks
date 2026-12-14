@@ -633,13 +633,26 @@ export function removeClaim(projectDir, taskId) {
  * bajo la carpeta del worktree, donde el candado nunca lo busca. Se copia entero, no se rearma con
  * `addClaim`, porque `addClaim` pierde `verified_at` y la sesión quedaría debiendo un registro que
  * ya hizo. Si el destino ya tiene esa tarea, gana el destino: es el que el candado viene leyendo.
+ *
+ * `writes` son las mutaciones de ClickUp que el origen tenía de esa tarea. Viajan con el reclamo:
+ * `release` y `claimActivityAt` las buscan en el destino, y sin ellas el reclamo parecería sin
+ * ningún registro y más viejo de lo que es.
  */
-export function adoptClaim(projectDir, claim) {
+export function adoptClaim(projectDir, claim, writes = []) {
   const id = claim?.task_id ? String(claim.task_id) : null;
   if (!id) return false;
   const state = readState(projectDir);
   if (findClaim(state, id)) return false;
   state.claims = [...activeClaims(state), { ...claim, task_id: id }];
+  const mutacionesDeLaTarea = writes.filter((w) => w && w.task_id === id);
+  if (mutacionesDeLaTarea.length) {
+    state.mcp = state.mcp && typeof state.mcp === 'object' ? state.mcp : {};
+    const previas = Array.isArray(state.mcp.writes) ? state.mcp.writes : [];
+    const juntas = [...previas, ...mutacionesDeLaTarea].sort((a, b) =>
+      String(a.at ?? '').localeCompare(String(b.at ?? '')),
+    );
+    state.mcp.writes = juntas.slice(-MAX_EVIDENCIA);
+  }
   writeState(projectDir, state);
   return true;
 }
