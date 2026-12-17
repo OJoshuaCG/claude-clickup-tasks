@@ -362,6 +362,21 @@ check('el inicio de sesión avisa cuando el proyecto no decidió idioma ni públ
   assert(!/SIN DECIDIR/.test(con.out + con.err), 'avisó aunque estaba decidido');
 });
 
+check('el comando que sugiere el aviso de idioma conserva el rol del proyecto', () => {
+  escribirRegistro(registro({ [PRINCIPAL]: principalConfigurado({ role: 'backend', counterpart: OTRO_CLON }) }));
+  const inicio = cli(['session-start'], { cwd: PRINCIPAL, stdin: JSON.stringify({ cwd: PRINCIPAL }) });
+  assert(/project set --mode tasks --role backend /.test(inicio.out), 'session-start sugiere un set sin el rol');
+  const contexto = cli(['context'], { cwd: PRINCIPAL });
+  assert(/project set --mode tasks --role backend /.test(contexto.out), 'context sugiere un set sin el rol');
+});
+
+check('`project forget` desde un worktree olvida la decisión de su repo', () => {
+  escribirRegistro(registro({ [PRINCIPAL]: { mode: 'excluded', path: PRINCIPAL } }));
+  const r = cli(['project', 'forget'], { cwd: WORKTREE });
+  assert(r.code === 0, `forget falló: ${r.err}`);
+  assert(!leerRegistro().projects[PRINCIPAL], 'la exclusión del repo siguió en pie');
+});
+
 fs.writeFileSync(CONFIG_FILE, CONFIG_ORIGINAL);
 
 console.log(`\n${pass} ok, ${fail} fail`);

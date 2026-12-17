@@ -33,6 +33,16 @@ If it says the project is **not configured**, offer `/clickup-setup` and **do no
 coordinates**. Creating tasks in the wrong space of a shared board is much harder to undo than
 asking.
 
+The question has three answers: yes (`/clickup-setup`), no (`project exclude`) and "not now"
+(`project skip`, which frees only the rest of the current request). **Run the one the person
+gave; never pick one yourself.** If nobody can answer you (a bot launched by an orchestrator),
+pass the question to whoever assigned the work and write no code until it is answered —
+running `project skip` on your own is exactly the silent bypass the question exists to stop.
+
+A linked `git worktree` (an Orca, herdr or Claude Code workspace) is the same repository as its
+main checkout and inherits its decision. A decision taken from a worktree is recorded on the
+main checkout, so it is answered once per repo, not once per workspace.
+
 ## The ClickUp tools are deferred
 
 Before invoking them you have to fetch their schema:
@@ -431,8 +441,9 @@ in a compaction, or skipped for convenience.
 It cancels every write if the project is registered and there is neither a claimed task nor an
 active exemption. It covers `Edit`, `Write`, `MultiEdit`, `NotebookEdit` **and `Bash`**: a
 heredoc, a `sed -i`, a `tee`, a `git apply` or a `python -c` that writes files are blocked just
-like a `Write`. And in a project the tool has never seen, that same hook **asks once** whether
-tasks are managed here — it does not wait for someone to remember to offer `/clickup-setup`.
+like a `Write`. And in a project the tool has never seen, that same hook **asks** whether
+tasks are managed here — it does not wait for someone to remember to offer `/clickup-setup` —
+and keeps the write stopped until there is a yes, a no or an explicit "not now".
 
 **2. `PostToolUse` — you do not supply the evidence.**
 Every write call to the ClickUp MCP is recorded by reading the tool's **real result**. A claim is

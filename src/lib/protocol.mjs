@@ -234,8 +234,8 @@ export function renderContext(ctx) {
       `> ⚠ **Idioma y público sin decidir** (${estiloSinDecidir.join(', ')}): se usa el valor ` +
         `global (idioma \`${d.language ?? 'en'}\`, público \`${d.audience ?? 'both'}\`), que nadie ` +
         'eligió para este proyecto. Preguntale al usuario en qué idioma y para quién se escriben ' +
-        `las tareas, y registralo: \`${ctx.cli} project set --mode ${p.mode} --language <código> ` +
-        '--audience both|plain|technical`.',
+        `las tareas, y registralo: \`${ctx.cli} project set --mode ${p.mode} --role ${p.role ?? 'fullstack'} ` +
+        '--language <código> --audience both|plain|technical`.',
     );
     out.push('');
   }

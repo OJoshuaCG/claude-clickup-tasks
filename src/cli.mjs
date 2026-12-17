@@ -754,8 +754,11 @@ function skipArmadoVale(armado, sesion) {
   const edad = Date.now() - Date.parse(armado.at ?? '');
   if (!Number.isFinite(edad) || edad < 0 || edad > SKIP_ARM_WINDOW_MS) return false;
   // Si los dos lados conocen la sesión, tiene que ser la misma: el "ahora no" que contestó una
-  // persona en una conversación no puede destrabar a un bot que corre en otra.
+  // persona en una conversación no puede destrabar a un bot que corre en otra. Uno armado SIN
+  // sesión solo vale para una escritura que tampoco la conoce: si no, cualquier bot de un
+  // worktree hermano lo engancharía en esos diez minutos.
   if (armado.session && sesion) return armado.session === sesion;
+  if (!armado.session && sesion) return false;
   return true;
 }
 
@@ -913,8 +916,10 @@ function avisoEstiloSinDecidir(entry, defaults, cli = CLI_SHOW) {
     `ClickUp sale con el valor global (idioma ${defaults?.language ?? 'en'}, público ` +
     `${defaults?.audience ?? 'both'}), que nadie eligió para este proyecto. Preguntale al usuario ` +
     'en qué idioma y para quién se escriben las tareas, y registralo: ' +
-    `\`${cli} project set --mode ${entry.mode} --language <en|es|código> ` +
-    '--audience both|plain|technical`.'
+    // `--role` va en el comando aunque no cambie: `project set` sin él lo deja en fullstack, y un
+    // backend con contraparte perdería sus entregas por seguir este consejo.
+    `\`${cli} project set --mode ${entry.mode} --role ${entry.role ?? 'fullstack'} ` +
+    '--language <en|es|código> --audience both|plain|technical`.'
   );
 }
 
@@ -2584,14 +2589,18 @@ function cmdProject(args) {
   }
 
   if (sub === 'forget') {
-    const key = canonicalProjectKey(cwd);
+    // Sin entrada propia, la de su repo: desde un worktree, `set`, `exclude` y `adopt` registran
+    // la decisión en el checkout principal, y olvidarla tiene que encontrarla ahí.
+    const propia = canonicalProjectKey(cwd);
+    const key = config.projects?.[propia] ? propia : decisionKeyFor(cwd);
+    if (key !== propia) say(`Esta carpeta es un worktree: se olvida la decisión de su repo (${key}).`);
     if (!config.projects?.[key]) {
       err(`No hay entrada exacta para ${key}. \`project list\` muestra las que hay.`);
       return 1;
     }
     delete config.projects[key];
     saveConfig(config);
-    dropState(cwd);
+    dropState(key);
     say(`Entrada borrada: ${key}. La próxima sesión va a volver a preguntar.`);
     return 0;
   }

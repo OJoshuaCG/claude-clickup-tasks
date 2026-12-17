@@ -351,6 +351,29 @@ check('al borrar la copia, el reclamo guardado bajo el worktree se mueve al repo
   assert(!S.findClaim(S.readState(WORKTREE), 'TAREA-COPIA'), 'el reclamo siguió bajo el worktree');
 });
 
+check('no borra una copia que se personalizó después del adopt (rol o contraparte)', () => {
+  limpiarTodo();
+  escribirConfig({ [WORKTREE]: { ...ENTRADA_REGISTRADA, path: WORKTREE, adopted_from: PRINCIPAL, role: 'backend' } });
+  cli(['gc']);
+  assert(leerConfig().projects[WORKTREE], 'borró una entrada personalizada');
+});
+
+check('no borra la copia de una carpeta cuyo disco tampoco está (puede estar desmontado)', () => {
+  limpiarTodo();
+  const enDiscoAusente = path.join(base, 'disco-desmontado', 'workspace');
+  escribirConfig({ [enDiscoAusente]: { ...ENTRADA_REGISTRADA, path: enDiscoAusente, adopted_from: PRINCIPAL } });
+  cli(['gc']);
+  assert(leerConfig().projects[enDiscoAusente], 'borró una entrada de un disco que no está');
+});
+
+check('sí borra la copia de un workspace cerrado cuya carpeta madre existe', () => {
+  limpiarTodo();
+  const cerrado = path.join(base, 'workspace-cerrado-de-orca');
+  escribirConfig({ [cerrado]: { ...ENTRADA_REGISTRADA, path: cerrado, adopted_from: PRINCIPAL } });
+  cli(['gc']);
+  assert(!leerConfig().projects[cerrado], 'no borró la copia de un workspace cerrado');
+});
+
 check('no borra lo que el usuario decidió distinto: otra lista, u otro clon que adoptó', () => {
   limpiarTodo();
   escribirConfig({

@@ -189,6 +189,10 @@ function planEntradasDeRegistro(config) {
 
 function esCopiaDeWorktree(clave, entrada, proyectos) {
   if (!isActive(entrada) || !entrada.adopted_from) return false;
+  // `adopt` no copia rol ni contraparte: si la entrada los tiene, alguien la personalizó después
+  // y ya es una decisión del usuario, no una copia.
+  const personalizadaDespues = entrada.role !== undefined || Boolean(entrada.counterpart);
+  if (personalizadaDespues) return false;
   const mismoDestino = (otra) =>
     isActive(otra) &&
     otra.list_id === entrada.list_id &&
@@ -203,7 +207,9 @@ function esCopiaDeWorktree(clave, entrada, proyectos) {
     return Boolean(principal) && mismoDestino(proyectos[principal]);
   }
   // Sin carpeta (Orca borra el workspace al cerrarlo) alcanza con que copie a un proyecto del
-  // mismo remote y la misma lista.
+  // mismo remote y la misma lista, siempre que la carpeta que la contenía exista: si tampoco está,
+  // puede ser un disco desmontado, no un workspace cerrado.
+  if (!carpetaExiste(path.dirname(clave))) return false;
   return mismoDestino(proyectos[entrada.adopted_from]);
 }
 

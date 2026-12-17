@@ -536,7 +536,7 @@ otra persona descubra el trabajo duplicado en el merge.
 | `clickup-flow timer verify --user-id <id>` | Registra de quién es el token. **Sin esto el cronómetro no arranca** |
 | `/clickup-setup` | Configura (o excluye, o reactiva) **este** proyecto |
 | `/clickup-config` | Identidad, preferencias globales, proyectos registrados, diagnóstico |
-| `clickup-flow gc --dry-run` | Muestra qué limpiaría: reclamos de carpetas borradas o sin actividad hace 3 días (`--days N`), reclamos guardados bajo un worktree, altas pendientes sin carpeta o cuyo repo ya está decidido, y copias del destino que dejó un `adopt` hecho desde un worktree de su propio repo. `--keep id,id` protege tareas |
+| `clickup-flow gc --dry-run` | Muestra qué limpiaría: reclamos de carpetas borradas o sin actividad hace 3 días (`--days N`), reclamos guardados bajo un worktree, altas pendientes sin carpeta o cuyo repo ya está decidido, y copias del destino que dejó un `adopt` en un worktree de su propio repo, si nadie las personalizó después (rol, contraparte) y, sin carpeta, solo si la carpeta madre existe (un disco desmontado no cuenta como workspace cerrado). `--keep id,id` protege tareas |
 | `clickup-flow gc` | Lo aplica y lo anota en `state/_gc-log.jsonl`. Solo toca el estado local, no ClickUp |
 | `clickup-flow project add-remote --remote <url>` | Otro remote del mismo repo (fork, mirror) usa este proyecto y su estado |
 | `clickup-flow project skip` | "Ahora no", dicho por una persona: libera el resto de la solicitud en curso sin registrar ninguna decisión |

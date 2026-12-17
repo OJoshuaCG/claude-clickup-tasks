@@ -212,6 +212,20 @@ assert(
 }
 
 {
+  // Un "ahora no" armado sin saber la sesión no destraba a una escritura que sí la conoce: sería
+  // la de cualquier bot de un worktree hermano en esos diez minutos.
+  cli(['project', 'skip', '--cwd', NUEVO]);
+  const conSesion = hook('guard', {
+    cwd: NUEVO,
+    session_id: 'sesion-de-un-bot-hermano',
+    prompt_id: 'solicitud-2d',
+    tool_name: 'Write',
+    tool_input: { file_path: `${NUEVO}/src/hermano.py` },
+  });
+  assert(conSesion.code === 2, 'un "ahora no" sin sesión liberó a una sesión conocida');
+}
+
+{
   // El "ahora no" de una sesión no destraba a un bot que corre en otra.
   cli(['project', 'skip', '--cwd', NUEVO]);
   const config = leerConfig();
