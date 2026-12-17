@@ -195,24 +195,33 @@ check('el reclamo propio y vivo sí se anuncia como TAREA EN CURSO', () => {
   assert(/TAREA EN CURSO: A-1/.test(r.out + r.err), 'dejó de anunciar la tarea propia');
 });
 
-console.log('\nEL HOOK STOP EXIGE REGISTRO DESPUÉS DE ESCRIBIR CÓDIGO\n');
+console.log('\nEL HOOK STOP NO PIDE UN AVANCE EN CADA TURNO\n');
 
-check('reclamo ya verificado + código escrito sin mutación posterior: el turno no termina', () => {
+// Decisión del usuario (17 dic 2026, tarea ClickUp 1dfm34yf4hd): comentar en ClickUp al terminar
+// solo cuando hace falta. Una tarea que ya tiene registro y solo sumó código no obliga a dejar un
+// avance en cada turno; el cierre de la tarea sigue pidiendo su comentario final.
+check('reclamo ya registrado + código escrito sin mutación posterior: el turno SÍ termina', () => {
   limpiar();
   evidenciaSana();
   S.recordMcpWrite(PROJ, { tool: 'clickup_update_task', taskId: 'A-1' });
   cli(['claim', '--task-id', 'A-1', '--title', 'Tarea A'], { session: 'sesion-a' });
-  const antes = hook('stop-hook', { cwd: PROJ, session_id: 'sesion-a' });
-  assert(antes.code === 0 && contextoDeCierre(antes) === null, 'exigió algo antes de que se escribiera una línea');
   assert(guardWrite('sesion-a').code === 0, 'el guard bloqueó una escritura legítima');
   const r = hook('stop-hook', { cwd: PROJ, session_id: 'sesion-a' });
-  const contexto = contextoDeCierre(r);
-  assert(r.code === 0 && contexto, `dejó terminar con trabajo sin registrar (exit ${r.code})`);
-  assert(/después de su último registro/.test(contexto), 'no explicó que falta el avance o cierre');
   assert(
-    !/Sin ningún registro|NO hay ninguna/.test(contexto),
-    'dijo que la tarea nunca se registró, y sí se registró: es el aviso que confundía',
+    r.code === 0 && contextoDeCierre(r) === null,
+    `pidió un avance en ClickUp con la tarea ya registrada: ${r.out.slice(0, 200)}`,
   );
+});
+
+check('pero una tarea reclamada sin NINGÚN registro en ClickUp sigue sin dejar terminar', () => {
+  limpiar();
+  evidenciaSana();
+  cli(['claim', '--task-id', 'A-1', '--title', 'Tarea A'], { session: 'sesion-a' });
+  guardWrite('sesion-a');
+  const r = hook('stop-hook', { cwd: PROJ, session_id: 'sesion-a' });
+  const contexto = contextoDeCierre(r) ?? '';
+  assert(r.code === 0 && /A-1/.test(contexto), 'dejó terminar con una tarea que ClickUp no conoce');
+  assert(/Sin ningún registro en ClickUp/.test(contexto), 'no dijo que falta el registro');
 });
 
 check('una mutación MCP posterior al trabajo saldan el aviso', () => {

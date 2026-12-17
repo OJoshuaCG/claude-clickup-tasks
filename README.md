@@ -211,7 +211,7 @@ no.
 | `PreToolUse` | Antes de **arrancar o cargar** tiempo | **Cancela la llamada** si no está probado que el token es de quien ejecuta. Parar el reloj nunca se bloquea |
 | `PostToolUse` | Después de cada llamada al **cronómetro** | Sabe si quedó un reloj corriendo, y sobre qué tarea |
 | `PostToolUse` | Después de leer una tarea (`clickup_get_task`) | Aprende el nombre real de la tarea. **No** cuenta como evidencia de trabajo |
-| `Stop` | Al querer terminar el turno | **No deja cerrar** con una tarea reclamada que nunca se registró en ClickUp, o con código escrito después de su último registro. Se lo pide al agente como contexto (`additionalContext`), no como un bloqueo con error, así que en el chat no parece una falla |
+| `Stop` | Al querer terminar el turno | **No deja cerrar** con una tarea reclamada que nunca se registró en ClickUp. Una tarea ya registrada no pide un comentario de avance en cada turno: el comentario final se deja al cerrarla. Se lo pide al agente como contexto (`additionalContext`), no como un bloqueo con error, así que en el chat no parece una falla |
 
 `Bash` está en el matcher del candado a propósito: sin él, `cat > archivo <<EOF`, `sed -i`, `tee`,
 `git apply` y `python -c` pasaban de largo — y el modo `bypassPermissions` de Claude Code

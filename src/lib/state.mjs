@@ -238,9 +238,10 @@ export function addClaim(projectDir, claim) {
  * ClickUp no vio ninguna mutacion.
  *
  * POR QUE EXISTE. Un reclamo nace "verificado" porque la tarea se creo o se movio a `in progress`
- * justo antes de reclamarla. Sin esta marca, el hook `Stop` daba por cumplido el reclamo para
- * siempre: se trabajaba horas y la tarea quedaba en `in progress` sin comentario ni cierre.
- * `recordMcpWrite` la baja de vuelta cuando ClickUp registra el avance.
+ * justo antes de reclamarla, y despues se puede trabajar horas sin que ClickUp vea nada mas.
+ * `doctor` la usa para detectar evidencia detenida. El hook `Stop` ya NO la exige en cada turno
+ * (decision del usuario, 17 dic 2026, tarea ClickUp 1dfm34yf4hd): el comentario final se pide al
+ * cerrar la tarea. `recordMcpWrite` la baja de vuelta cuando ClickUp registra el avance.
  *
  * Solo escribe en disco la primera vez tras cada sincronizacion: el guard corre en cada edicion.
  */

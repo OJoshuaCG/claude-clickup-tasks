@@ -1491,26 +1491,19 @@ async function cmdStopHook() {
     return 0;
   }
 
-  // DOS CASOS, DOS FRASES. Antes un solo texto decía "NO hay ninguna mutación registrada" también
-  // para la tarea que sí estaba al día y solo tenía código nuevo sin comentar: el agente y el
-  // usuario leían que algo había fallado cuando faltaba un paso normal (aviso en omnicanal-api,
-  // 17 dic 2026, tarea ClickUp 1dfm34yf4g2).
-  const sinRegistro = pendientes.filter((c) => !claimVerified(c));
-  const sinAvance = pendientes.filter((c) => claimVerified(c));
+  // Solo llegan acá las tareas sin NINGÚN registro en ClickUp (ver `unverifiedMine`). Una tarea
+  // al día con código nuevo sin comentar ya no se exige en cada turno (tarea ClickUp 1dfm34yf4hd).
   const varias = pendientes.length > 1;
   const renglon = (c) => `  · ${c.task_id} — ${c.title ?? 's/título'} (reclamada ${c.claimed_at})`;
   const texto = [
     '[clickup-flow] Antes de terminar falta poner ClickUp al día. Es un paso normal del protocolo,',
     'no un error: lo detectó el hook que registra las llamadas a ClickUp.',
     '',
-    ...(sinRegistro.length
-      ? ['Sin ningún registro en ClickUp todavía (ni alta, ni comentario, ni cambio de estado):', ...sinRegistro.map(renglon), '']
-      : []),
-    ...(sinAvance.length
-      ? ['Con código escrito después de su último registro en ClickUp:', ...sinAvance.map(renglon), '']
-      : []),
+    'Sin ningún registro en ClickUp todavía (ni alta, ni comentario, ni cambio de estado):',
+    ...pendientes.map(renglon),
+    '',
     'Hacé lo que corresponda por MCP, tarea por tarea:',
-    '  · Si el trabajo sigue → comentario de avance en esa tarea.',
+    '  · Si el trabajo sigue → comentario de START o de avance en esa tarea.',
     `  · Si terminó → estado final + comentario de cierre, y después \`${ctx.cli} release --task-id <id>\`.`,
     `  · Si lo dejás a mitad → \`on hold\` con el motivo, y \`${ctx.cli} release --task-id <id>\`.`,
     `  · Si el reclamo fue un error → \`${ctx.cli} release --task-id <id> --force\`.`,

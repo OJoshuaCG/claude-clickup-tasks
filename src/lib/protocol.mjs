@@ -140,11 +140,11 @@ export function buildContext(config, cwd, sessionId = null) {
     // Las que ESTA sesion tiene que cerrar. El hook `Stop` exige sobre esto y no sobre `claims`,
     // que es lo que evita que una sesion quede trabada por la tarea de otra. Ver `claimIsMine`.
     myClaims: claimsOwnedBy(state, sessionId, worktree),
-    // Las de esta sesion sin una sola mutacion MCP registrada, o con trabajo escrito despues de la
-    // ultima mutacion. Ver `recordMcpWrite` y `markClaimWork`.
-    unverifiedMine: claimsOwnedBy(state, sessionId, worktree).filter(
-      (c) => !claimVerified(c) || c.unsynced_work === true,
-    ),
+    // Las de esta sesion sin una sola mutacion MCP registrada: ClickUp no sabe que alguien las
+    // trabaja. El codigo escrito despues del ultimo registro (`unsynced_work`) NO entra: pedir un
+    // avance en cada turno llenaba las tareas de comentarios sin necesidad (decision del usuario,
+    // 17 dic 2026, tarea ClickUp 1dfm34yf4hd). El cierre de la tarea sigue pidiendo su comentario.
+    unverifiedMine: claimsOwnedBy(state, sessionId, worktree).filter((c) => !claimVerified(c)),
     // Las que de verdad cubren a ESTA sesion: propias Y con senales de vida dentro de
     // `claim_stale_hours`. Solo estas abren el candado y solo estas se anuncian como "en curso".
     // Un reclamo ajeno o viejo es un huerfano: no dice que alguien este registrando el trabajo.
