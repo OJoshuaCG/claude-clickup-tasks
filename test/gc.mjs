@@ -310,6 +310,59 @@ check('borra la alta pendiente de una carpeta que ya no existe, y nada más', ()
   assert(proyectos[PRINCIPAL], 'borró el proyecto registrado');
 });
 
+// Medido el 17 dic 2026: workspaces de Orca quedaron pendientes (o con una copia del destino
+// hecha con adopt) aunque su repo ya estaba configurado. Desde que un worktree hereda la decisión
+// de su repo, esas entradas solo esconden la configuración buena (idioma, público).
+
+check('borra el pendiente de un worktree cuyo repo ya está decidido; --dry-run solo lo muestra', () => {
+  limpiarTodo();
+  escribirConfig({ [WORKTREE]: { mode: 'pending', path: WORKTREE, git_remote: 'github.com/acme/servicio' } });
+  const plan = cli(['gc', '--dry-run']);
+  assert(/borrar-alta-pendiente/.test(plan.out) && plan.out.includes(WORKTREE), `no lo mostró: ${plan.out}`);
+  assert(leerConfig().projects[WORKTREE], '--dry-run cambió el registro');
+  cli(['gc']);
+  assert(!leerConfig().projects[WORKTREE], 'no borró el pendiente');
+  assert(leerConfig().projects[PRINCIPAL], 'borró el repo configurado');
+});
+
+check('borra la copia que dejó un adopt hecho desde un worktree de su propio repo', () => {
+  limpiarTodo();
+  escribirConfig({ [WORKTREE]: { ...ENTRADA_REGISTRADA, path: WORKTREE, adopted_from: PRINCIPAL } });
+  const plan = cli(['gc', '--dry-run']);
+  assert(/borrar-copia-de-worktree/.test(plan.out), `no la mostró: ${plan.out}`);
+  cli(['gc']);
+  assert(!leerConfig().projects[WORKTREE], 'no borró la copia');
+});
+
+check('borra la copia de un worktree aunque haya copiado de otro workspace (adopt en cadena)', () => {
+  limpiarTodo();
+  const workspaceAnterior = path.join(base, 'workspace-anterior');
+  escribirConfig({ [WORKTREE]: { ...ENTRADA_REGISTRADA, path: WORKTREE, adopted_from: workspaceAnterior } });
+  cli(['gc']);
+  assert(!leerConfig().projects[WORKTREE], 'no borró la copia en cadena');
+});
+
+check('al borrar la copia, el reclamo guardado bajo el worktree se mueve al repo en la misma pasada', () => {
+  limpiarTodo();
+  escribirConfig({ [WORKTREE]: { ...ENTRADA_REGISTRADA, path: WORKTREE, adopted_from: PRINCIPAL } });
+  S.addClaim(WORKTREE, { taskId: 'TAREA-COPIA', title: 'bajo la copia', session: 'sesion-a' });
+  cli(['gc']);
+  assert(S.findClaim(S.readState(PRINCIPAL), 'TAREA-COPIA'), 'el reclamo no llegó al repo');
+  assert(!S.findClaim(S.readState(WORKTREE), 'TAREA-COPIA'), 'el reclamo siguió bajo el worktree');
+});
+
+check('no borra lo que el usuario decidió distinto: otra lista, u otro clon que adoptó', () => {
+  limpiarTodo();
+  escribirConfig({
+    [WORKTREE]: { ...ENTRADA_REGISTRADA, path: WORKTREE, adopted_from: PRINCIPAL, list_id: '4000000002' },
+    [CLON_DEL_FORK]: { ...ENTRADA_REGISTRADA, path: CLON_DEL_FORK, adopted_from: PRINCIPAL },
+  });
+  cli(['gc']);
+  const proyectos = leerConfig().projects;
+  assert(proyectos[WORKTREE], 'borró un worktree configurado con otra lista');
+  assert(proyectos[CLON_DEL_FORK], 'borró otro clon que adoptó el destino');
+});
+
 console.log('\nALIAS DE REMOTES\n');
 
 check('un clon con otro remote no es el proyecto hasta agregar el alias', () => {

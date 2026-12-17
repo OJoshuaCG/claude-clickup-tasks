@@ -17,6 +17,8 @@ import {
   canonicalProjectKey,
   realProjectKey,
   isGitRepoRoot,
+  isLinkedWorktree,
+  mainCheckoutOf,
   writeJsonAtomic,
 } from './paths.mjs';
 
@@ -650,15 +652,26 @@ export function normaliseRemote(url) {
 /**
  * Find the project entry for a directory.
  *
- * Three ways in, deliberately ordered:
- *   1. Exact canonical path.
+ * Four ways in, deliberately ordered:
+ *   1. Exact canonical path (or the same folder through a symlink).
  *   2. Nearest registered ancestor — so `repo/src/api` resolves to `repo`. Only when that
  *      ancestor is the root of a git repository: a container folder like `~/code` that was
  *      excluded or configured must not decide for every project below it, nor for projects that
  *      do not exist yet. Those children are new projects and get asked.
- *   3. Same git remote — so a second clone of the same repo inherits the setup instead of
+ *   3. Main checkout of a linked worktree — so every `git worktree` an orchestrator opens (Orca,
+ *      herdr, Claude Code's own) inherits the decision of the repo it comes from. Unlike the
+ *      remote, this one DOES carry an exclusion: a linked worktree shares the main checkout's
+ *      `.git`, it is the same repository, not another clone. See `mainCheckoutOf`.
+ *   4. Same git remote — so a second clone of the same repo inherits the setup instead of
  *      asking again. This one only matches non-excluded entries: "I don't want ClickUp in
  *      that checkout" should not silently spread to every other clone.
+ *
+ * A `pending` entry never hides a decision. Medido el 17 dic 2026: un workspace de Orca quedó
+ * `pending` antes de que se configurara el repo, y desde entonces cada workspace nuevo de ese
+ * repo matcheaba por remote CONTRA ESE PENDIENTE (era el primero con ese remote en el registro),
+ * creaba su propio pendiente y le volvía a preguntar a un bot que no tenía a quién preguntarle.
+ * Por eso una coincidencia pendiente se guarda como último recurso y se sigue buscando una
+ * decidida por las otras vías.
  */
 export function resolveProject(config, dir) {
   const key = canonicalProjectKey(dir);
@@ -674,38 +687,65 @@ export function resolveProject(config, dir) {
     matchedKey,
     status: projectStatus(entry),
   });
-
-  if (projects[key]) return hit(projects[key], 'path', key);
+  const isDecided = (resolved) => Boolean(resolved) && resolved.status !== 'pending';
 
   // La misma carpeta vista por otro nombre. Se prueba DESPUÉS de la clave literal para no
   // cambiarle el comportamiento a nadie que ya esté registrado; ver `realProjectKey`.
   const real = realProjectKey(dir);
-  if (real && projects[real]) return hit(projects[real], 'realpath', real);
+  let exact = null;
+  if (projects[key]) exact = hit(projects[key], 'path', key);
+  else if (real && projects[real]) exact = hit(projects[real], 'realpath', real);
+  if (isDecided(exact)) return exact;
 
   let bestKey = null;
   for (const candidate of Object.keys(projects)) {
+    if (exact && candidate === exact.matchedKey) continue;
     for (const k of real ? [key, real] : [key]) {
-      const isSameFolder = k === candidate;
       const isInsideCandidate = k.startsWith(`${candidate}/`);
       // El chequeo de disco va al final: solo se paga cuando la ruta ya cae dentro del candidato.
-      if (isSameFolder || (isInsideCandidate && isGitRepoRoot(candidate))) {
+      if (isInsideCandidate && isGitRepoRoot(candidate)) {
         if (!bestKey || candidate.length > bestKey.length) bestKey = candidate;
       }
     }
   }
-  if (bestKey) return hit(projects[bestKey], 'ancestor', bestKey);
+  const ancestor = bestKey ? hit(projects[bestKey], 'ancestor', bestKey) : null;
+  if (isDecided(ancestor)) return ancestor;
 
-  // Only pay for a git subprocess if some project was actually recorded with a remote. On a
-  // fresh install, and in every repo that is not registered, this skips the spawn entirely —
-  // and "not registered" is the common case for a tool installed globally.
-  //
-  // Los `pending` SÍ entran acá, a diferencia de los excluidos: un proyecto pendiente en otra
-  // ruta con el mismo remote es el MISMO proyecto, y arrastrar su `snoozed_until` evita
-  // preguntar dos veces por lo mismo. Un excluido no se propaga: "no quiero ClickUp en ese
-  // checkout" no debería contagiarse a los demás clones.
-  //
-  // `git_remote_aliases`: los otros remotes del mismo repo (un fork, un mirror, la organización
-  // vieja). Se agregan con `project add-remote`.
+  const principal = mainCheckoutOf(dir);
+  const principalEntry = principal ? projects[principal] : null;
+  const viaWorktree = principalEntry ? hit(principalEntry, 'worktree', principal) : null;
+  if (isDecided(viaWorktree)) return viaWorktree;
+
+  const viaRemote = matchByRemote(projects, dir, hit);
+  if (isDecided(viaRemote)) return viaRemote;
+
+  return (
+    exact ||
+    ancestor ||
+    viaWorktree ||
+    viaRemote || { key, entry: null, matchedBy: null, matchedKey: null, status: 'unknown' }
+  );
+}
+
+/**
+ * El proyecto con el mismo remote que `dir`, o `null`. Prefiere uno decidido a uno pendiente, y
+ * un checkout principal a un worktree: el principal es donde vive la configuración completa
+ * (idioma, público, estados), y las entradas de worktrees suelen ser copias parciales que dejó
+ * un `adopt` desde un workspace efímero.
+ *
+ * Only pay for a git subprocess if some project was actually recorded with a remote. On a
+ * fresh install, and in every repo that is not registered, this skips the spawn entirely —
+ * and "not registered" is the common case for a tool installed globally.
+ *
+ * Los `pending` SÍ entran acá, a diferencia de los excluidos: un proyecto pendiente en otra
+ * ruta con el mismo remote es el MISMO proyecto, y arrastrar su `snoozed_until` evita
+ * preguntar dos veces por lo mismo. Un excluido no se propaga: "no quiero ClickUp en ese
+ * checkout" no debería contagiarse a los demás clones.
+ *
+ * `git_remote_aliases`: los otros remotes del mismo repo (un fork, un mirror, la organización
+ * vieja). Se agregan con `project add-remote`.
+ */
+function matchByRemote(projects, dir, hit) {
   const remotesDe = (entry) => [
     entry.git_remote,
     ...(Array.isArray(entry.git_remote_aliases) ? entry.git_remote_aliases : []),
@@ -713,16 +753,36 @@ export function resolveProject(config, dir) {
   const withRemote = Object.entries(projects).filter(
     ([, entry]) => entry && remotesDe(entry).length && entry.mode !== MODES.EXCLUDED,
   );
-  if (withRemote.length) {
-    const remote = gitRemote(dir);
-    if (remote) {
-      for (const [candidate, entry] of withRemote) {
-        if (remotesDe(entry).includes(remote)) return hit(entry, 'remote', candidate);
-      }
-    }
-  }
+  if (!withRemote.length) return null;
+  const remote = gitRemote(dir);
+  if (!remote) return null;
 
-  return { key, entry: null, matchedBy: null, matchedKey: null, status: 'unknown' };
+  const coincidencias = withRemote.filter(([, entry]) => remotesDe(entry).includes(remote));
+  if (!coincidencias.length) return null;
+
+  const RANK_DECIDED_MAIN = 0;
+  const RANK_DECIDED_WORKTREE = 1;
+  const RANK_PENDING = 2;
+  const rango = ([candidate, entry]) => {
+    if (entry.mode === MODES.PENDING) return RANK_PENDING;
+    return isLinkedWorktree(candidate) || !fs.existsSync(candidate)
+      ? RANK_DECIDED_WORKTREE
+      : RANK_DECIDED_MAIN;
+  };
+  // `sort` es estable: entre iguales gana el orden del registro, como antes.
+  const [mejorClave, mejorEntrada] = [...coincidencias].sort((a, b) => rango(a) - rango(b))[0];
+  return hit(mejorEntrada, 'remote', mejorClave);
+}
+
+/**
+ * La clave bajo la que se REGISTRA una decisión tomada desde `dir` (sí, no, adoptar, posponer).
+ *
+ * Desde un worktree enlazado es la del checkout principal: la decisión es sobre el repo, y el
+ * workspace de Orca desde donde se tomó desaparece cuando se cierra. Registrarla bajo el
+ * workspace la perdía con él, y el siguiente workspace volvía a preguntar.
+ */
+export function decisionKeyFor(dir) {
+  return mainCheckoutOf(dir) || canonicalProjectKey(dir);
 }
 
 /**
@@ -886,6 +946,22 @@ export const AUDIENCES = Object.freeze(['both', 'plain', 'technical']);
 /** ¿Es un código de idioma razonable? `en`, `es`, `pt-BR`. No valida contra una lista cerrada. */
 export function isLanguageCode(v) {
   return /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(String(v ?? '').trim());
+}
+
+/** Los ajustes de redacción que cada proyecto tiene que decidir explícitamente. */
+export const WRITING_STYLE_KEYS = Object.freeze(['language', 'audience']);
+
+/**
+ * Cuáles de `language` / `audience` NO decidió este proyecto (los hereda del global sin que
+ * nadie lo haya elegido). Lista vacía cuando los dos están decididos.
+ *
+ * Existe porque el idioma global por defecto es inglés y un proyecto registrado sin elegirlo
+ * escribe en ClickUp en inglés para un equipo que lee en español. Pasó: proyectos adoptados o
+ * registrados por bots quedaron así, y por eso se borró el registro entero el 14 dic 2026.
+ */
+export function undecidedWritingStyle(entry) {
+  const overrides = isPlainObject(entry?.overrides) ? entry.overrides : {};
+  return WRITING_STYLE_KEYS.filter((k) => overrides[k] === undefined || overrides[k] === null);
 }
 
 /** Global defaults with a project's overrides applied on top. */

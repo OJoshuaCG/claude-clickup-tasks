@@ -350,14 +350,23 @@ Ahora pregunta un hook, que no se olvida. En **la primera escritura de código**
 tuya, en una carpeta sin decidir, el candado se detiene con tres salidas:
 
 ```
-Sí      → /clickup-setup                              queda registrado, no se pregunta más
-No      → clickup-flow project exclude --reason "..."  queda registrado, no se pregunta más
-Omitir  → no se corre nada                             sigue esta solicitud; en la próxima vuelve a preguntar
+Sí        → /clickup-setup                              queda registrado, no se pregunta más
+No        → clickup-flow project exclude --reason "..."  queda registrado, no se pregunta más
+Ahora no  → clickup-flow project skip                    sigue esta solicitud; en la próxima vuelve a preguntar
 ```
 
-**Sí y No son definitivos. Omitir no registra nada** — y por eso se vuelve a preguntar. La cadencia
-está atada al `prompt_id` del harness, que es un UUID por cada mensaje tuyo: se pregunta como mucho
-una vez por solicitud, y el resto de esa solicitud corre sin interrupciones.
+**Sí y No son definitivos. "Ahora no" no registra nada** — y por eso se vuelve a preguntar. La
+cadencia está atada al `prompt_id` del harness, que es un UUID por cada mensaje tuyo: la pregunta
+completa se hace una vez por solicitud.
+
+**Ignorar la pregunta no es una salida.** Hasta el 17 dic 2026 el segundo intento de escribir
+dentro de la misma solicitud pasaba solo, sin respuesta. Con una persona del otro lado era cómodo;
+con un bot de un orquestador (Orca) fue el agujero: el bot no tenía a quién preguntar, reintentaba
+y trabajaba sin tarea. Ahora cada reintento sin respuesta recibe un recordatorio corto y sigue
+frenado. "Ahora no" se dice con `project skip`, y vale solo para la sesión que lo pidió y por diez
+minutos hasta su próxima escritura. Los mensajes le ordenan a un agente sin persona del otro lado
+que no elija ni corra `project skip` por su cuenta: reenvía la pregunta a quien le asignó el
+trabajo y no escribe código hasta tener respuesta.
 
 Esa cadencia es deliberada y reemplaza a un diseño anterior que estuvo mal. La primera versión
 posponía **siete días** al preguntar, con el argumento de que un candado que insiste se desinstala.
@@ -370,7 +379,7 @@ entera.
 Lo que evita que sea una plaga:
 
 1. **Solo dispara ante una escritura real.** Leer, buscar, investigar y responder no la activan.
-2. **Como mucho una interrupción por solicitud.** Nunca dos seguidas dentro del mismo pedido.
+2. **La pregunta completa, una vez por solicitud.** Los reintentos reciben un recordatorio corto.
 3. **Dos respuestas la terminan para siempre**, y una de ellas es "no".
 4. **Se apaga para toda la máquina** con
    `clickup-flow config set --key defaults.ask_new_projects --value false`, y para una carpeta
@@ -385,12 +394,27 @@ Si el repo nuevo comparte la organización del remote con otro ya configurado
 clickup-flow project adopt --like "/ruta/del/otro/proyecto"
 ```
 
-Copia el destino y las convenciones del tablero — **no** el rol ni la contraparte, que son
-propiedades de este proyecto en la cadena de entrega y heredarlas crearía entregas hacia quien no
-corresponde.
+Copia el destino, las convenciones del tablero y los ajustes de redacción (idioma, público) — **no**
+el rol ni la contraparte, que son propiedades de este proyecto en la cadena de entrega y heredarlas
+crearía entregas hacia quien no corresponde. Si este proyecto ya tenía idioma o público, mandan los
+suyos.
+
+Un proyecto activo que no decidió idioma o público avisa al iniciar la sesión, al registrarlo y al
+adoptarlo: sin decidirlos, lo que se escribe en ClickUp sale con el valor global (inglés).
 
 El resolver de un proyecto sigue siendo: ruta exacta → **misma carpeta por `realpath`** (dos
-symlinks al mismo directorio dejan de ser dos proyectos) → carpeta ancestro → mismo git remote.
+symlinks al mismo directorio dejan de ser dos proyectos) → carpeta ancestro → **checkout principal
+de un worktree enlazado** → mismo git remote. Una entrada `pending` nunca tapa una decisión: si la
+carpeta tiene un pendiente propio pero su repo ya está decidido, gana el repo. Por remote se prefiere
+un proyecto decidido a uno pendiente, y un checkout principal a la copia de un workspace.
+
+### Worktrees: la decisión es del repo
+
+Un `git worktree` enlazado (los workspaces de Orca, herdr o Claude Code) comparte el `.git` de su
+checkout principal: es el mismo repo, no otro clon. Por eso hereda su decisión **completa**,
+exclusión incluida, y `project set`, `project exclude` y `project adopt` corridos desde un worktree
+registran la decisión en el checkout principal. Antes quedaba atada al workspace, que desaparece al
+cerrarse, y el siguiente workspace volvía a preguntar.
 
 La carpeta ancestro solo cuenta si es **la raíz de un repositorio git** (tiene `.git`, sea carpeta o
 archivo). Una carpeta contenedora como `~/code`, que agrupa proyectos sin serlo, nunca propaga su
@@ -512,9 +536,10 @@ otra persona descubra el trabajo duplicado en el merge.
 | `clickup-flow timer verify --user-id <id>` | Registra de quién es el token. **Sin esto el cronómetro no arranca** |
 | `/clickup-setup` | Configura (o excluye, o reactiva) **este** proyecto |
 | `/clickup-config` | Identidad, preferencias globales, proyectos registrados, diagnóstico |
-| `clickup-flow gc --dry-run` | Muestra qué limpiaría: reclamos de carpetas borradas o sin actividad hace 3 días (`--days N`), reclamos guardados bajo un worktree, altas pendientes sin carpeta. `--keep id,id` protege tareas |
+| `clickup-flow gc --dry-run` | Muestra qué limpiaría: reclamos de carpetas borradas o sin actividad hace 3 días (`--days N`), reclamos guardados bajo un worktree, altas pendientes sin carpeta o cuyo repo ya está decidido, y copias del destino que dejó un `adopt` hecho desde un worktree de su propio repo. `--keep id,id` protege tareas |
 | `clickup-flow gc` | Lo aplica y lo anota en `state/_gc-log.jsonl`. Solo toca el estado local, no ClickUp |
 | `clickup-flow project add-remote --remote <url>` | Otro remote del mismo repo (fork, mirror) usa este proyecto y su estado |
+| `clickup-flow project skip` | "Ahora no", dicho por una persona: libera el resto de la solicitud en curso sin registrar ninguna decisión |
 
 Los comandos y la skill están en inglés desde la v1.1. Los nombres viejos de los subcomandos
 (`/task fin`, `pausa`, `bloqueo`, `bloqueos`, `estado`) se siguen aceptando como alias.
@@ -529,8 +554,9 @@ No se reconoce a ningún programa por su nombre: se leen tres variables de entor
 | `CLAUDE_CODE_SESSION_ATTENDED=0` | La pone Claude Code cuando nadie mira el diálogo (Orca, por ejemplo): mismo efecto que la anterior |
 | `CLICKUP_TASK_ID=<id>` | La tarea que asignó el orquestador. Se reclama sola en la primera escritura, salvo que otra sesión viva ya la tenga. El START, el avance y el cierre en ClickUp se siguen exigiendo |
 
-Los reclamos hechos desde un `git worktree` se guardan en el proyecto registrado (se reconoce por
-el remote), y el worktree enlazado es dueño de su reclamo aunque la sesión cambie.
+Los reclamos hechos desde un `git worktree` se guardan en el proyecto registrado (el checkout
+principal, o el que comparte el remote), y el worktree enlazado es dueño de su reclamo aunque la
+sesión cambie.
 
 ### Idioma y público de lo que se escribe en ClickUp
 

@@ -9,8 +9,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { statePath, projectStateFile, notAProject, worktreeRoot } from './paths.mjs';
-import { MODES, stateKeyFor } from './config.mjs';
+import { statePath, projectStateFile, notAProject, worktreeRoot, mainCheckoutOf } from './paths.mjs';
+import { MODES, stateKeyFor, resolveProject, isActive } from './config.mjs';
 import {
   listStateFiles,
   readState,
@@ -37,6 +37,7 @@ export const GC_ACTIONS = Object.freeze({
   release: 'soltar',
   move: 'mover',
   forgetPending: 'borrar-alta-pendiente',
+  forgetWorktreeCopy: 'borrar-copia-de-worktree',
   keep: 'conservar',
 });
 
@@ -47,6 +48,8 @@ export const GC_REASONS = Object.freeze({
   protectedByUser: 'protegido con --keep',
   unreadableDate: 'sin fecha legible: no se puede saber si está abandonado, revisalo a mano',
   notAProject: 'no es un proyecto',
+  decidedElsewhere: 'el repo ya está decidido en otra entrada, que es la que vale',
+  worktreeCopy: 'copia del destino de su repo hecha con adopt desde un worktree',
 });
 
 function carpetaExiste(carpeta) {
@@ -82,15 +85,21 @@ export function planGc(config, { days = DEFAULT_GC_DAYS, keep = [] } = {}) {
   const diasValidos = Number.isFinite(days) && days > 0 ? days : DEFAULT_GC_DAYS;
   const horasLimite = diasValidos * HOURS_PER_DAY;
   const protegidas = new Set(keep.map((id) => String(id)));
-  const acciones = [];
 
+  // Primero las entradas del registro, porque cambian a qué proyecto pertenece cada carpeta: un
+  // reclamo guardado bajo un worktree cuya entrada se borra pasa a pertenecer al repo.
+  const accionesDeRegistro = planEntradasDeRegistro(config);
+  const sinBorradas = { ...config, projects: { ...(config.projects ?? {}) } };
+  for (const accion of accionesDeRegistro) delete sinBorradas.projects[accion.projectKey];
+
+  const acciones = [];
   for (const archivo of listStateFiles()) {
     const proyecto = proyectoDelArchivo(archivo);
     if (!proyecto) continue;
     const estado = readState(proyecto);
     const proyectoExiste = carpetaExiste(proyecto);
     // Sin carpeta no hay remote que leer: no se puede saber a qué proyecto pertenecía.
-    const claveCorrecta = proyectoExiste ? stateKeyFor(config, proyecto) : proyecto;
+    const claveCorrecta = proyectoExiste ? stateKeyFor(sinBorradas, proyecto) : proyecto;
 
     for (const reclamo of activeClaims(estado)) {
       const base = { stateKey: proyecto, taskId: reclamo.task_id, title: reclamo.title ?? null };
@@ -129,21 +138,73 @@ export function planGc(config, { days = DEFAULT_GC_DAYS, keep = [] } = {}) {
     }
   }
 
-  // Altas pendientes: carpetas que se vieron una vez y nunca se decidieron. Si la carpeta ya no
-  // existe, o no es un proyecto (caché de plugins, temporales de Claude Code), la entrada solo
-  // ensucia `project list`. Las decididas (tasks, umbrella, excluded) no se tocan: son del usuario.
-  for (const [clave, entrada] of Object.entries(config.projects ?? {})) {
-    if (entrada?.mode !== MODES.PENDING) continue;
-    let motivo = null;
-    if (!carpetaExiste(clave)) motivo = GC_REASONS.folderGone;
-    else {
-      const porQueNo = notAProject(clave);
-      if (porQueNo) motivo = `${GC_REASONS.notAProject}: ${porQueNo}`;
-    }
-    if (motivo) acciones.push({ action: GC_ACTIONS.forgetPending, projectKey: clave, reason: motivo });
-  }
+  return [...acciones, ...accionesDeRegistro];
+}
 
+/**
+ * Entradas del registro que sobran.
+ *
+ * Altas pendientes: carpetas que se vieron una vez y nunca se decidieron. Sobran si la carpeta
+ * ya no existe, si no es un proyecto (caché de plugins, temporales de Claude Code), o si el
+ * mismo repo ya está decidido en otra entrada — el pendiente de un workspace de Orca cuyo repo
+ * se configuró después.
+ *
+ * Copias de worktree: un `adopt` hecho desde un workspace de Orca copiaba el destino del repo a
+ * la carpeta del workspace. Desde que los worktrees heredan la decisión de su repo, la copia no
+ * aporta nada y le falta lo que el repo sí tiene (idioma, público). Solo se borra si es un
+ * worktree de un repo que sigue activo con la misma lista y el mismo remote: cualquier otra
+ * decisión es del usuario.
+ */
+function planEntradasDeRegistro(config) {
+  const acciones = [];
+  const proyectos = config.projects ?? {};
+  for (const [clave, entrada] of Object.entries(proyectos)) {
+    if (entrada?.mode === MODES.PENDING) {
+      let motivo = null;
+      if (!carpetaExiste(clave)) motivo = GC_REASONS.folderGone;
+      else {
+        const porQueNo = notAProject(clave);
+        if (porQueNo) motivo = `${GC_REASONS.notAProject}: ${porQueNo}`;
+        else {
+          const resuelto = resolveProject(config, clave);
+          if (resuelto.matchedKey !== clave && resuelto.status !== 'pending' && resuelto.status !== 'unknown') {
+            motivo = `${GC_REASONS.decidedElsewhere} (${resuelto.matchedKey})`;
+          }
+        }
+      }
+      if (motivo) acciones.push({ action: GC_ACTIONS.forgetPending, projectKey: clave, reason: motivo });
+      continue;
+    }
+
+    if (esCopiaDeWorktree(clave, entrada, proyectos)) {
+      acciones.push({
+        action: GC_ACTIONS.forgetWorktreeCopy,
+        projectKey: clave,
+        reason: `${GC_REASONS.worktreeCopy} (${entrada.adopted_from})`,
+      });
+    }
+  }
   return acciones;
+}
+
+function esCopiaDeWorktree(clave, entrada, proyectos) {
+  if (!isActive(entrada) || !entrada.adopted_from) return false;
+  const mismoDestino = (otra) =>
+    isActive(otra) &&
+    otra.list_id === entrada.list_id &&
+    Boolean(otra.git_remote) &&
+    otra.git_remote === entrada.git_remote;
+
+  // Con la carpeta viva tiene que ser un worktree de un repo configurado con la misma lista. No
+  // importa de quién copió: medido el 17 dic 2026, los workspaces de Orca se adoptaban en cadena
+  // (cada uno del anterior), y solo el primero copiaba directo del repo.
+  if (carpetaExiste(clave)) {
+    const principal = mainCheckoutOf(clave);
+    return Boolean(principal) && mismoDestino(proyectos[principal]);
+  }
+  // Sin carpeta (Orca borra el workspace al cerrarlo) alcanza con que copie a un proyecto del
+  // mismo remote y la misma lista.
+  return mismoDestino(proyectos[entrada.adopted_from]);
 }
 
 /**
@@ -170,7 +231,7 @@ export function applyGc(config, acciones, { now = new Date() } = {}) {
       const carpetaDeOrigen = accion.claim.worktree || worktreeRoot(accion.stateKey) || accion.stateKey;
       hecha = adoptClaim(accion.detail, { ...accion.claim, worktree: carpetaDeOrigen }, accion.writes ?? []);
       if (hecha) removeClaim(accion.stateKey, accion.taskId);
-    } else if (accion.action === GC_ACTIONS.forgetPending) {
+    } else if (accion.action === GC_ACTIONS.forgetPending || accion.action === GC_ACTIONS.forgetWorktreeCopy) {
       hecha = Boolean(config.projects?.[accion.projectKey]);
       if (hecha) delete config.projects[accion.projectKey];
     }

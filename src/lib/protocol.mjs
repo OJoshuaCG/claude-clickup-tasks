@@ -24,6 +24,7 @@ import {
   effectiveDefaults,
   effectiveStatuses,
   roleBehaviour,
+  undecidedWritingStyle,
   DEFAULT_EXEMPTION_HOURS,
 } from './config.mjs';
 import { cliInvocation, worktreeRoot } from './paths.mjs';
@@ -226,6 +227,18 @@ export function renderContext(ctx) {
       'Manda sobre cualquier convención genérica de ClickUp que tengas cargada de otro lado.',
   );
   out.push('');
+
+  const estiloSinDecidir = undecidedWritingStyle(p);
+  if (estiloSinDecidir.length) {
+    out.push(
+      `> ⚠ **Idioma y público sin decidir** (${estiloSinDecidir.join(', ')}): se usa el valor ` +
+        `global (idioma \`${d.language ?? 'en'}\`, público \`${d.audience ?? 'both'}\`), que nadie ` +
+        'eligió para este proyecto. Preguntale al usuario en qué idioma y para quién se escriben ' +
+        `las tareas, y registralo: \`${ctx.cli} project set --mode ${p.mode} --language <código> ` +
+        '--audience both|plain|technical`.',
+    );
+    out.push('');
+  }
 
   // ---- Coordinates ----------------------------------------------------------------------
   out.push('## Coordenadas');
@@ -1337,8 +1350,9 @@ function renderUnregistered(ctx) {
     '',
     `Directorio: \`${ctx.cwd}\``,
     '',
-    'No hay ninguna configuración de ClickUp para esta carpeta, así que **el protocolo de tareas',
-    'no aplica todavía y el candado de escritura está abierto**: se puede trabajar normalmente.',
+    'No hay ninguna configuración de ClickUp para esta carpeta. Leer, investigar y responder no',
+    'requieren nada, pero **la primera escritura de código va a quedar frenada hasta que alguien',
+    'decida** si este proyecto lleva tareas: conviene preguntarlo antes.',
     '',
     'Si este proyecto debería generar tareas en ClickUp, corré **`/clickup-setup`**. Va a preguntar:',
     '',
@@ -1371,7 +1385,7 @@ function renderPending(ctx) {
     ctx.snoozed ? `Pospuesto hasta: ${p.snoozed_until}` : null,
     '',
     'La herramienta ya conoce esta carpeta pero **nadie decidió todavía si acá se generan tareas**.',
-    'Mientras siga pendiente, el protocolo no aplica y el candado de escritura está abierto.',
+    'Mientras siga pendiente, **la escritura de código queda frenada** hasta que haya respuesta.',
     '',
     '**Preguntale al usuario y registrá la respuesta.** No decidas vos, y no sigas sin respuesta',
     'inventando coordenadas: crear tareas en el espacio equivocado de un tablero compartido es',
@@ -1400,12 +1414,18 @@ function renderPending(ctx) {
     '',
     `1. **Sí** → corré \`/clickup-setup\` (pregunta la lista destino y el modo de trabajo).`,
     `2. **No** → corré \`${ctx.cli} project exclude --reason "<lo que dijo>"\``,
-    '3. **Omitir** → no corras nada y seguí trabajando.',
+    `3. **Ahora no** → corré \`${ctx.cli} project skip\` y seguí trabajando.`,
     '',
-    'Sí y No quedan registrados y no se vuelve a preguntar nunca más acá. **Omitir no registra',
-    'nada**: el resto de esta solicitud sigue sin interrupciones y en la próxima se vuelve a',
-    'preguntar. Se insiste a propósito — un proyecto sin decidir es un proyecto donde la',
-    'herramienta no hace nada y nadie se entera.',
+    'Sí y No quedan registrados y no se vuelve a preguntar nunca más en este repo ni en sus',
+    'worktrees. **Ahora no no registra ninguna decisión**: libera el resto de esta solicitud y en',
+    'la próxima se vuelve a preguntar. Sin ninguna de las tres respuestas la escritura sigue',
+    'frenada — un proyecto sin decidir es un proyecto donde la herramienta no hace nada y nadie',
+    'se entera.',
+    '',
+    '**Si no hay una persona en esta conversación** (sos un agente que lanzó un orquestador o un',
+    'bot): no elijas vos ni corras `project skip` por tu cuenta. Mandale la pregunta a quien te',
+    'asignó el trabajo por el canal que tengas para escalar, y no escribas código acá hasta tener',
+    'su respuesta.',
   );
 
   // Se filtra `null`, NO el string vacío: las líneas vacías son los párrafos del markdown.

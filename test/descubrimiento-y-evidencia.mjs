@@ -162,25 +162,69 @@ assert(
 );
 
 {
-  // "Omitir" está acotado a la SOLICITUD, no a los días.
+  // Ignorar la pregunta NO es una salida: "ahora no" se dice con `project skip`.
   //
-  // La primera versión posponía 7 días al preguntar, y eso era la queja original en cámara
-  // lenta: si el usuario ignoraba la pregunta una vez, el proyecto quedaba sin decidir una
-  // semana y la herramienta no hacía nada. Ahora el resto de la MISMA solicitud sigue sin
-  // interrupciones, y la siguiente vuelve a preguntar hasta que haya un sí o un no.
+  // La versión anterior dejaba pasar el segundo intento de la MISMA solicitud sin respuesta. Con
+  // una persona al otro lado era cómodo; con un bot de Orca fue el agujero (17 dic 2026): el bot
+  // no tenía a quién preguntar, reintentaba y trabajaba sin tarea. Ahora el bloqueo sigue hasta
+  // que haya un sí, un no o un "ahora no" explícito, que vale solo para el resto de esa solicitud.
   const r = guard(NUEVO, `${NUEVO}/src/otro.py`, 'solicitud-1');
   assert(r.code === 2, 'no preguntó en una solicitud nueva', `exit ${r.code}`);
+  assert(/project skip/.test(r.err), 'la pregunta no ofrece el "ahora no" explícito');
 
-  const mismo = guard(NUEVO, `${NUEVO}/src/tercero.py`, 'solicitud-1');
-  assert(mismo.code === 0, 'volvió a interrumpir dentro de la MISMA solicitud', `exit ${mismo.code}`);
+  const reintento = guard(NUEVO, `${NUEVO}/src/tercero.py`, 'solicitud-1');
+  assert(reintento.code === 2, 'el reintento sin respuesta dentro de la MISMA solicitud pasó', `exit ${reintento.code}`);
+  assert(
+    leerConfig().projects[NUEVO]?.ask_count === 2,
+    'el reintento contó como otra pregunta: `ask_count` cuenta solicitudes preguntadas, no intentos',
+    `ask_count ${leerConfig().projects[NUEVO]?.ask_count}`,
+  );
+
+  const skip = cli(['project', 'skip', '--cwd', NUEVO]);
+  assert(skip.code === 0, '`project skip` falló', skip.err);
+  assert(leerConfig().projects[NUEVO]?.mode === 'pending', '`project skip` registró una decisión que nadie tomó');
+
+  const trasSkip = guard(NUEVO, `${NUEVO}/src/tercero.py`, 'solicitud-1');
+  assert(trasSkip.code === 0, '`project skip` no liberó el resto de la solicitud', `exit ${trasSkip.code}`);
+  assert(
+    guard(NUEVO, `${NUEVO}/src/tercero-bis.py`, 'solicitud-1').code === 0,
+    'el "ahora no" se gastó en la primera escritura en vez de durar toda la solicitud',
+  );
 
   const siguiente = guard(NUEVO, `${NUEVO}/src/cuarto.py`, 'solicitud-2');
   assert(siguiente.code === 2, 'no volvió a preguntar en la solicitud siguiente');
 
   assert(
-    /OMITIR/.test(siguiente.err) && /EJECUTÁ SU RESPUESTA/.test(siguiente.err),
+    /AHORA NO/.test(siguiente.err) && /EJECUTÁ SU RESPUESTA/.test(siguiente.err),
     'el mensaje no le ordena al modelo ejecutar la respuesta',
   );
+}
+
+{
+  // Un "ahora no" viejo no se engancha a una solicitud que llega mucho después.
+  const config = leerConfig();
+  config.projects[NUEVO].skip_armed = { session: null, at: new Date(Date.now() - 60 * 60 * 1000).toISOString() };
+  fs.writeFileSync(path.join(claudeHome, 'clickup-flow', 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
+  assert(
+    guard(NUEVO, `${NUEVO}/src/viejo.py`, 'solicitud-2b').code === 2,
+    'un `project skip` de hace una hora liberó una solicitud nueva',
+  );
+}
+
+{
+  // El "ahora no" de una sesión no destraba a un bot que corre en otra.
+  cli(['project', 'skip', '--cwd', NUEVO]);
+  const config = leerConfig();
+  config.projects[NUEVO].skip_armed.session = 'sesion-de-la-persona';
+  fs.writeFileSync(path.join(claudeHome, 'clickup-flow', 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
+  const otroBot = hook('guard', {
+    cwd: NUEVO,
+    session_id: 'sesion-del-bot',
+    prompt_id: 'solicitud-2c',
+    tool_name: 'Write',
+    tool_input: { file_path: `${NUEVO}/src/bot.py` },
+  });
+  assert(otroBot.code === 2, 'el "ahora no" de otra sesión liberó a este bot');
 }
 
 {

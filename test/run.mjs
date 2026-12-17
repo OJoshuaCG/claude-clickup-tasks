@@ -420,7 +420,11 @@ check('prompt-hook queda callado en un proyecto sin configurar', () => {
 check('session-start ofrece configurar, sin imponer nada', () => {
   const r = hook('session-start', { cwd: projectD });
   assert(r.stdout.includes('/clickup-setup'), 'no menciona cómo configurar');
-  assert(/no aplica/i.test(r.stdout), 'no aclara que el protocolo no aplica todavía');
+  // Antes se exigía la frase "el protocolo no aplica". Se sacó el 17 dic 2026: los bots de Orca
+  // la leían como permiso para trabajar sin decidir. Lo que se exige ahora es lo que sí es cierto:
+  // leer no requiere nada, y la primera escritura queda frenada hasta que haya respuesta.
+  assert(/leer, investigar y responder no requieren/i.test(r.stdout), 'no aclara que leer no requiere nada');
+  assert(/PRIMERA escritura/.test(r.stdout), 'no avisa que la primera escritura se va a frenar');
 });
 
 check('guard no bloquea aunque el config esté corrupto', () => {

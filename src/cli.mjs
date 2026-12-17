@@ -30,6 +30,7 @@ import {
   cliInvocation,
   notAProject,
   worktreeRoot,
+  mainCheckoutOf,
 } from './lib/paths.mjs';
 import { detectBashWrites } from './lib/bash-writes.mjs';
 import { planGc, applyGc, DEFAULT_GC_DAYS, MIN_GC_DAYS, GC_ACTIONS, GC_LOG_FILE } from './lib/gc.mjs';
@@ -59,7 +60,9 @@ import {
   identityReady,
   timeTrackingReady,
   isActive,
+  undecidedWritingStyle,
   markPending,
+  decisionKeyFor,
   rememberGitEmail,
   gitEmail,
   resolveProject,
@@ -259,12 +262,16 @@ async function cmdSessionStart() {
   if (ctx.pending) {
     const sug = ctx.orgSuggestions;
     say(
+      // Antes decía "el protocolo NO aplica y se puede trabajar normalmente". Es la misma frase
+      // que el aviso de proyecto sin configurar tuvo que sacar (ver abajo): el modelo la
+      // parafraseaba, no preguntaba, y la primera escritura lo frenaba sin aviso.
       '[clickup-flow] Este proyecto tiene una decisión PENDIENTE: se vio antes pero nadie dijo ' +
-        'todavía si acá se generan tareas de ClickUp. Mientras siga así el protocolo NO aplica y ' +
-        'se puede trabajar normalmente. Si surge el tema, preguntale al usuario y registrá la ' +
+        'todavía si acá se generan tareas de ClickUp, y la PRIMERA escritura de código va a ' +
+        'quedar frenada hasta que haya respuesta. Preguntale al usuario ahora y ejecutá su ' +
         `respuesta: \`/clickup-setup\` (sí), \`${ctx.cli} project exclude\` (no)` +
-        (sug.length ? `, o \`${ctx.cli} project adopt --like "${sug[0].key}"\` (mismo destino que ${sug[0].key})` : '') +
-        '. No inventes coordenadas por tu cuenta.' +
+        (sug.length ? `, \`${ctx.cli} project adopt --like "${sug[0].key}"\` (mismo destino que ${sug[0].key})` : '') +
+        `, o \`${ctx.cli} project skip\` (ahora no). Leer, investigar y responder no requieren ` +
+        `nada. No inventes coordenadas por tu cuenta. ${ESCALAR_SIN_PERSONA}` +
         (questionChannel() === 'texto' ? ` ${ASK_IN_TEXT}` : ''),
     );
     return 0;
@@ -286,7 +293,7 @@ async function cmdSessionStart() {
         'tareas, y ejecutá su respuesta — `/clickup-setup` si dice que sí, ' +
         `\`${ctx.cli} project exclude\` si dice que no. Hasta que haya un sí o un no registrado, ` +
         'leer, investigar y responder no requieren nada, pero no inventes coordenadas ni crees ' +
-        'tareas por tu cuenta.' +
+        `tareas por tu cuenta. ${ESCALAR_SIN_PERSONA}` +
         (questionChannel() === 'texto' ? ` ${ASK_IN_TEXT}` : ''),
     );
     return 0;
@@ -306,6 +313,9 @@ async function cmdSessionStart() {
       ASK_IN_TEXT,
     );
   }
+
+  const estiloSinDecidir = avisoEstiloSinDecidir(ctx.project, ctx.defaults, ctx.cli);
+  if (estiloSinDecidir) lines.push(estiloSinDecidir);
 
   if (!ctx.identityReady) {
     lines.push(
@@ -725,68 +735,121 @@ async function cmdGuard() {
   return 2;
 }
 
+/** Cuánto vale un "ahora no" (`project skip`) antes de engancharse a la solicitud que lo usa. */
+const SKIP_ARM_WINDOW_MS = 10 * 60 * 1000;
+
+/**
+ * Dónde se guarda la pregunta pendiente de `cwd`: la entrada pendiente que ya la representa
+ * (la misma carpeta, su repo, o el checkout principal de su worktree), o la clave de decisión.
+ * Un pendiente encontrado por REMOTE es otro clon: tiene su propia entrada, como siempre.
+ */
+function pendingKeyFor(ctx, cwd) {
+  if (ctx.status === 'pending' && ctx.matchedKey && ctx.matchedBy !== 'remote') return ctx.matchedKey;
+  return decisionKeyFor(cwd);
+}
+
+/** ¿El "ahora no" armado con `project skip` vale para esta sesión? */
+function skipArmadoVale(armado, sesion) {
+  if (!armado || typeof armado !== 'object') return false;
+  const edad = Date.now() - Date.parse(armado.at ?? '');
+  if (!Number.isFinite(edad) || edad < 0 || edad > SKIP_ARM_WINDOW_MS) return false;
+  // Si los dos lados conocen la sesión, tiene que ser la misma: el "ahora no" que contestó una
+  // persona en una conversación no puede destrabar a un bot que corre en otra.
+  if (armado.session && sesion) return armado.session === sesion;
+  return true;
+}
+
 /**
  * La pregunta que faltaba: "¿este proyecto nuevo entra al flujo o no?"
  *
- * ESTE ES EL PUNTO 2 DE LA CRÍTICA, y era el que rompía el objetivo declarado. El registro global
- * existía y estaba bien resuelto, pero se poblaba EXCLUSIVAMENTE a mano con un slash command que
- * un humano tenía que tipear. Un proyecto nunca visto y uno rechazado se comportaban idéntico, y
- * la única diferencia era un mensaje que le PEDÍA al modelo que ofreciera el setup. El modelo
- * puede no ofrecerlo. Es exactamente lo que pasó.
+ * La hace un hook, que no se olvida, y solo ante una ESCRITURA real de trabajo: leer, buscar y
+ * responder no la activan. `defaults.ask_new_projects: false` la apaga para toda la máquina, y
+ * `project snooze --days N` la calla en una carpeta.
  *
- * Ahora pregunta un hook, que no se olvida. Tres propiedades que hacen que esto sea tolerable
- * en cada repo de la máquina, y no una plaga:
+ * NO DEJA PASAR SIN RESPUESTA. La versión anterior preguntaba y posponía en el mismo acto: el
+ * segundo intento de escribir dentro de la misma solicitud pasaba solo. Con una persona al otro
+ * lado era cómodo; con un bot fue el agujero. Medido el 17 dic 2026 tras borrar el registro: los
+ * bots de Orca recibían la pregunta, no tenían a quién hacérsela, reintentaban la escritura y
+ * trabajaban sin tarea — 18 proyectos quedaron `pending` con 3 a 5 preguntas cada uno y nadie se
+ * enteró. Ahora el bloqueo sigue hasta que haya un sí, un no, o un "ahora no" EXPLÍCITO
+ * (`project skip`), que dura el resto de esa solicitud. Ignorar la pregunta ya no es una salida.
  *
- *   1. Solo dispara ante una ESCRITURA real de trabajo. Leer, buscar y responder no la activan.
- *   2. Pregunta y pospone EN EL MISMO ACTO. Si el usuario ignora el bloqueo, el trabajo sigue
- *      inmediatamente: el segundo intento ya no bloquea. Un candado que insiste se desinstala.
- *   3. `defaults.ask_new_projects: false` la apaga para toda la máquina.
+ * La pregunta completa se dice una vez por solicitud (y solo ahí cuenta en `ask_count`); los
+ * reintentos dentro de la misma reciben el recordatorio corto.
  */
 function preguntarPorProyecto(config, ctx, cwd, payload) {
   const d = ctx.defaults;
+  const clave = pendingKeyFor(ctx, cwd);
   const yaVisto = ctx.status === 'pending';
 
   // El interruptor global y el aplazamiento EXPLÍCITO (`project snooze --days N`) siguen mandando.
   if (!d.ask_new_projects || ctx.snoozed) {
     if (!yaVisto) {
-      markPending(config, cwd);
+      markPending(config, clave);
       saveConfig(config);
     }
     return 0;
   }
 
-  // La llave del "omitir": el id de la SOLICITUD del usuario.
+  // La llave del "ahora no": el id de la SOLICITUD del usuario.
   //
-  // `prompt_id` es un UUID por prompt. Si ya preguntamos en esta solicitud, el resto de la
-  // solicitud sigue sin interrupciones; en la próxima se vuelve a preguntar. Eso es exactamente
-  // "omitir": no es un permiso, es un "ahora no".
-  //
-  // Degradación en escalera, porque `prompt_id` necesita Claude Code v2.1.196+: sin él se usa el
-  // `session_id` (una pregunta por sesión), y sin ninguno de los dos se pregunta una sola vez y
-  // se cae al aplazamiento por días, que es el comportamiento conservador.
-  const idSolicitud = payload?.prompt_id || payload?.session_id || null;
-  const entrada = ctx.project ?? {};
+  // `prompt_id` es un UUID por prompt. Degradación en escalera, porque `prompt_id` necesita
+  // Claude Code v2.1.196+: sin él se usa el `session_id` (una pregunta por sesión), y sin ninguno
+  // de los dos se pregunta una sola vez y se cae al aplazamiento por días, que es lo único que se
+  // puede hacer sin una llave con la que acotar el "ahora no".
+  const sesion = sessionIdFrom(payload);
+  const idSolicitud = payload?.prompt_id || sesion || null;
+  // La entrada propia manda: ahí escriben `project skip` y este mismo guard. La de otro clon
+  // (pendiente encontrado por remote) solo aporta su historia mientras no haya propia.
+  const entrada = config.projects?.[clave] ?? (yaVisto ? ctx.project : null) ?? {};
+
   if (idSolicitud && entrada.skip_request_id === idSolicitud) return 0;
+
+  // `project skip` no conoce la solicitud (corre en el Bash del agente): deja el "ahora no"
+  // ARMADO y la primera escritura de esa sesión lo engancha a su solicitud.
+  if (idSolicitud && skipArmadoVale(entrada.skip_armed, sesion)) {
+    markPending(config, clave, { skip_request_id: idSolicitud, skip_armed: null });
+    saveConfig(config);
+    return 0;
+  }
+
+  const yaPreguntadoEnEstaSolicitud = Boolean(idSolicitud) && entrada.asked_request_id === idSolicitud;
+  if (yaPreguntadoEnEstaSolicitud) {
+    err(
+      [
+        'clickup-flow: sigue sin decidirse si este proyecto lleva seguimiento en ClickUp, y la',
+        'escritura sigue frenada hasta que haya respuesta. No reintentes: la pregunta de arriba',
+        'sigue abierta.',
+        '',
+        `  Sí         → /clickup-setup`,
+        `  No         → ${ctx.cli} project exclude --reason "<lo que dijo>"`,
+        `  Ahora no   → ${ctx.cli} project skip    (solo si la persona lo dijo)`,
+        '',
+        ESCALAR_SIN_PERSONA,
+      ].join('\n'),
+    );
+    return 2;
+  }
 
   const patch = {
     ask_count: (entrada.ask_count ?? 0) + 1,
     last_asked_at: new Date().toISOString(),
-    skip_request_id: idSolicitud,
+    asked_request_id: idSolicitud,
   };
-  // Sin id de solicitud no hay forma de acotar el "omitir" a esta vuelta, así que se cae al
+  // Sin id de solicitud no hay forma de acotar nada a esta vuelta, así que se cae al
   // aplazamiento por días para no preguntar en bucle dentro del mismo turno.
   if (!idSolicitud) {
     const dias = Number(d.snooze_days) > 0 ? Number(d.snooze_days) : 7;
     patch.snoozed_until = new Date(Date.now() + dias * 86_400_000).toISOString();
   }
-  markPending(config, cwd, patch);
+  markPending(config, clave, patch);
   saveConfig(config);
 
   const sug = ctx.orgSuggestions;
   const lineas = [
     'clickup-flow: falta decidir si este proyecto lleva seguimiento en ClickUp.',
     '',
-    `Carpeta: ${ctx.cwd}`,
+    `Carpeta: ${clave}`,
     '',
     ...(questionChannel() === 'texto'
       ? [
@@ -799,17 +862,19 @@ function preguntarPorProyecto(config, ctx, cwd, payload) {
           'por escrito, y no se lo menciones al pasar: hacé la pregunta y actuá.',
         ]),
     '',
+    ESCALAR_SIN_PERSONA,
+    '',
     '  header: "ClickUp"',
     '  ¿Querés que el trabajo de este proyecto quede registrado como tareas en ClickUp?',
     '',
     '  Sí, generá tareas acá   → corré `/clickup-setup` vos mismo, ahora.',
     `  No, este no usa ClickUp → corré \`${ctx.cli} project exclude --reason "<lo que dijo>"\``,
-    '  Ahora no                → no corras nada. Seguí con el trabajo.',
+    `  Ahora no                → corré \`${ctx.cli} project skip\` y seguí con el trabajo.`,
     '',
-    'SÍ y NO quedan registrados y no se vuelve a preguntar nunca más en esta carpeta.',
-    'OMITIR no registra nada: el resto de ESTA solicitud sigue sin interrupciones, y en la',
-    'próxima se vuelve a preguntar. Se insiste a propósito hasta que haya un sí o un no,',
-    'porque un proyecto sin decidir es un proyecto donde la herramienta no hace nada y nadie',
+    'SÍ y NO quedan registrados y no se vuelve a preguntar nunca más en este repo (tampoco en sus',
+    'worktrees). AHORA NO no registra ninguna decisión: libera el resto de ESTA solicitud y en la',
+    'próxima se vuelve a preguntar. Hasta que haya una de las tres respuestas, la escritura sigue',
+    'frenada: un proyecto sin decidir es un proyecto donde la herramienta no hace nada y nadie',
     'se entera.',
   ];
 
@@ -827,12 +892,43 @@ function preguntarPorProyecto(config, ctx, cwd, payload) {
   lineas.push(
     '',
     `Para no volver a ver esto en NINGÚN proyecto: ${ctx.cli} config set --key defaults.ask_new_projects --value false`,
-    `Para aplazarlo en ESTA carpeta por varios días: ${ctx.cli} project snooze --days <N>`,
+    `Para aplazarlo en ESTE repo por varios días: ${ctx.cli} project snooze --days <N>`,
   );
 
   err(lineas.join('\n'));
   return 2;
 }
+
+/**
+ * El aviso de un proyecto ACTIVO que no eligió idioma ni público. `null` si ya los eligió.
+ * Lo dicen `session-start`, `project set` y `project adopt`: los tres momentos en que alguien
+ * puede corregirlo antes de que se escriba en ClickUp en el idioma equivocado.
+ */
+function avisoEstiloSinDecidir(entry, defaults, cli = CLI_SHOW) {
+  if (!isActive(entry)) return null;
+  const faltan = undecidedWritingStyle(entry);
+  if (!faltan.length) return null;
+  return (
+    `IDIOMA Y PÚBLICO SIN DECIDIR en este proyecto (${faltan.join(', ')}): lo que se escriba en ` +
+    `ClickUp sale con el valor global (idioma ${defaults?.language ?? 'en'}, público ` +
+    `${defaults?.audience ?? 'both'}), que nadie eligió para este proyecto. Preguntale al usuario ` +
+    'en qué idioma y para quién se escriben las tareas, y registralo: ' +
+    `\`${cli} project set --mode ${entry.mode} --language <en|es|código> ` +
+    '--audience both|plain|technical`.'
+  );
+}
+
+/**
+ * Qué hace un agente que no tiene a una persona del otro lado. Lo dice cada mensaje que pregunta
+ * por un proyecto sin decidir, porque esa pregunta la recibe igual un bot de un orquestador que
+ * una sesión con alguien mirando, y el bot es justo el que no tenía instrucciones: no contestaba,
+ * reintentaba y seguía sin registrar nada.
+ */
+const ESCALAR_SIN_PERSONA =
+  'Si en esta conversación no hay una persona que conteste (sos un agente que lanzó un ' +
+  'orquestador o un bot), NO elijas vos ni corras `project skip` por tu cuenta: mandale la ' +
+  'pregunta a quien te asignó el trabajo por el canal que tengas para escalar decisiones, y no ' +
+  'escribas código de este proyecto hasta tener su respuesta.';
 
 // ---------------------------------------------------------------------------------------------
 // Hook: PostToolUse — la evidencia
@@ -2273,13 +2369,26 @@ function cmdTeam(args) {
 // project
 // ---------------------------------------------------------------------------------------------
 
+/** Subcomandos de `project` que registran una DECISIÓN sobre el repo, no sobre la carpeta. */
+const PROJECT_DECISION_SUBCOMMANDS = new Set(['set', 'exclude', 'adopt']);
+/** Subcomandos que tocan la pregunta PENDIENTE: van donde el guard la busca. */
+const PROJECT_PENDING_SUBCOMMANDS = new Set(['snooze', 'skip']);
+
 function cmdProject(args) {
   const sub = args._[0] ?? 'show';
-  const cwd = canonicalProjectKey(args.cwd || process.cwd());
+  const carpeta = canonicalProjectKey(args.cwd || process.cwd());
   const { config, ok } = loadConfig();
   if (!ok) {
     err('config ilegible');
     return 1;
+  }
+  // Desde un worktree enlazado, la decisión se registra en el checkout principal: ver
+  // `decisionKeyFor`. El resto de los subcomandos trabaja sobre la carpeta tal cual.
+  let cwd = carpeta;
+  if (PROJECT_DECISION_SUBCOMMANDS.has(sub)) cwd = decisionKeyFor(carpeta);
+  if (PROJECT_PENDING_SUBCOMMANDS.has(sub)) cwd = pendingKeyFor(resolveProject(config, carpeta), carpeta);
+  if (cwd !== carpeta && mainCheckoutOf(carpeta) === cwd) {
+    say(`(${carpeta} es un worktree de ${cwd}: se registra en el repo, y sus worktrees lo heredan.)`);
   }
 
   if (sub === 'list') {
@@ -2324,6 +2433,25 @@ function cmdProject(args) {
     return 0;
   }
 
+  if (sub === 'skip') {
+    // "Ahora no", dicho por una persona. No registra ninguna decisión: libera el resto de la
+    // solicitud en curso y en la próxima se vuelve a preguntar. Lo arma acá y lo engancha el
+    // guard en la próxima escritura de esta sesión (este comando no conoce el id de la
+    // solicitud: corre en el Bash del agente).
+    const resuelto = resolveProject(config, carpeta);
+    if (resuelto.status === 'active' || resuelto.status === 'excluded') {
+      say(`Este proyecto ya está decidido (${resuelto.status}): no hay pregunta que posponer.`);
+      return 0;
+    }
+    markPending(config, cwd, {
+      skip_armed: { session: sessionIdFrom(), at: new Date().toISOString() },
+    });
+    saveConfig(config);
+    say(`"Ahora no" registrado para el resto de esta solicitud: ${cwd}`);
+    say('No queda ninguna decisión guardada: en la próxima solicitud se vuelve a preguntar.');
+    return 0;
+  }
+
   if (sub === 'adopt') {
     // Adoptar es copiar el DESTINO de un proyecto ya configurado, no inventarlo. Es la salida
     // rápida del descubrimiento por organización: cuando el repo nuevo pertenece al mismo `org`
@@ -2343,6 +2471,13 @@ function cmdProject(args) {
         err('Falta --like <ruta de un proyecto ya configurado>. `project list` muestra cuáles hay.');
         return 1;
       }
+    }
+
+    // Desde un worktree la clave es la del checkout principal: si ese es la plantilla, el repo ya
+    // tiene destino y "adoptarlo" solo lo marcaría como copia de sí mismo.
+    if (plantillaKey === cwd) {
+      say(`${cwd} ya es el proyecto plantilla: no hay nada que adoptar.`);
+      return 0;
     }
 
     const plantilla = config.projects?.[plantillaKey];
@@ -2372,6 +2507,15 @@ function cmdProject(args) {
     ];
     const patch = {};
     for (const k of heredables) if (plantilla[k] !== undefined) patch[k] = plantilla[k];
+    // Los overrides también: idioma, público, campo de fecha de fin. Antes no se copiaban y cada
+    // proyecto adoptado escribía en ClickUp con el idioma global (inglés) aunque la plantilla
+    // dijera español: medido el 17 dic 2026 en diez workspaces de Orca adoptados así. Los que
+    // este proyecto ya tuviera mandan sobre los heredados.
+    const overridesPropios = config.projects?.[cwd]?.overrides ?? {};
+    const overridesHeredados = plantilla.overrides ?? {};
+    if (Object.keys(overridesHeredados).length || Object.keys(overridesPropios).length) {
+      patch.overrides = { ...overridesHeredados, ...overridesPropios };
+    }
     patch.adopted_from = plantillaKey;
     patch.snoozed_until = null;
 
@@ -2379,6 +2523,13 @@ function cmdProject(args) {
     saveConfig(config);
     say(`Proyecto adoptado desde ${plantillaKey}: ${entry.path}`);
     say(`Modo ${entry.mode} · ${formatListPath(entry)}`);
+    const efectivos = effectiveDefaults(config, entry);
+    say(`Idioma ${efectivos.language ?? 'en'} · público ${efectivos.audience ?? 'both'}`);
+    const estiloSinDecidirAdopt = avisoEstiloSinDecidir(entry, efectivos);
+    if (estiloSinDecidirAdopt) {
+      say('');
+      say(`⚠ ${estiloSinDecidirAdopt}`);
+    }
     if (entry.mode === MODES.UMBRELLA && entry.umbrella_task_id === plantilla.umbrella_task_id) {
       say('');
       say(
@@ -2667,6 +2818,11 @@ function cmdProject(args) {
     saveConfig(config);
     say(`Proyecto configurado: ${entry.path}`);
     say(`  modo ${entry.mode} · ${formatListPath(entry)}${entry.umbrella_task_id ? ` · paraguas ${entry.umbrella_task_id}` : ''}`);
+    const estiloSinDecidirSet = avisoEstiloSinDecidir(entry, effectiveDefaults(config, entry));
+    if (estiloSinDecidirSet) {
+      say('');
+      say(`⚠ ${estiloSinDecidirSet}`);
+    }
     if (!identityReady(config)) {
       say('');
       say('⚠ La identidad de ClickUp sigue sin resolver: resolvela antes de asignar nada.');
@@ -2674,7 +2830,7 @@ function cmdProject(args) {
     return 0;
   }
 
-  err(`Subcomando desconocido: project ${sub}. Usá show | list | set | exclude | forget.`);
+  err(`Subcomando desconocido: project ${sub}. Usá show | list | set | adopt | snooze | skip | exclude | forget | add-remote.`);
   return 1;
 }
 
@@ -3346,7 +3502,8 @@ function cmdGc(args) {
 
   const plan = planGc(config, { days: diasPedidos, keep });
   const describir = (a) => {
-    if (a.action === GC_ACTIONS.forgetPending) return `${a.action}  ${a.projectKey} — ${a.reason}`;
+    const borraEntrada = a.action === GC_ACTIONS.forgetPending || a.action === GC_ACTIONS.forgetWorktreeCopy;
+    if (borraEntrada) return `${a.action}  ${a.projectKey} — ${a.reason}`;
     const destino = a.action === GC_ACTIONS.move ? ` → ${a.detail}` : a.detail ? ` (${a.detail})` : '';
     return `${a.action}  ${a.taskId} en ${a.stateKey} — ${a.reason}${destino}`;
   };
@@ -3362,7 +3519,10 @@ function cmdGc(args) {
   }
 
   const hechas = applyGc(config, plan);
-  if (hechas.some((a) => a.action === GC_ACTIONS.forgetPending && a.done)) saveConfig(config);
+  const borroEntradas = hechas.some(
+    (a) => (a.action === GC_ACTIONS.forgetPending || a.action === GC_ACTIONS.forgetWorktreeCopy) && a.done,
+  );
+  if (borroEntradas) saveConfig(config);
   for (const a of hechas) {
     const marca = a.action === GC_ACTIONS.keep ? '=' : a.done ? '✓' : '✗ no se pudo (el destino ya tenía esa tarea)';
     say(`  ${marca} ${describir(a)}`);
@@ -3395,10 +3555,12 @@ Trabajo diario
       clear     olvida el reloj local (NO lo para en ClickUp)
 
 Configuración
-  project show | list | set | adopt | snooze | exclude | forget | add-remote
+  project show | list | set | adopt | snooze | skip | exclude | forget | add-remote
       add-remote --remote <url>   otro remote del mismo repo (fork, mirror) usa este proyecto
-      adopt --like <ruta>         copia el destino de otro proyecto ya configurado
+      adopt --like <ruta>         copia el destino, idioma y público de otro proyecto configurado
       snooze [--days N]           pospone la pregunta de alta en esta carpeta
+      skip                        "ahora no": libera el resto de esta solicitud, sin decidir nada
+      (set, exclude y adopt desde un worktree se registran en su repo principal)
       set acepta, además de las coordenadas, overrides por proyecto:
       --use-dates --use-priorities --auto-assign --end-date-field --search-window-days
       --track-time                cronómetro de ClickUp en este proyecto

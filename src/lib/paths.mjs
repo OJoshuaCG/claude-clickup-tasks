@@ -157,6 +157,49 @@ export function isLinkedWorktree(root) {
   }
 }
 
+/** Prefijo de la única línea de un `.git` que es archivo: `gitdir: <ruta al directorio git>`. */
+const GITDIR_FILE_PREFIX = 'gitdir:';
+/** Archivo que git deja en el directorio de un worktree enlazado, apuntando al `.git` común. */
+const COMMONDIR_FILE = 'commondir';
+
+/**
+ * El checkout PRINCIPAL del que sale el worktree enlazado que contiene `dir`, como clave
+ * canónica. `null` si `dir` no está en un worktree enlazado (checkout principal, submódulo, repo
+ * bare, o fuera de todo repo).
+ *
+ * POR QUÉ EXISTE. Orca abre cada agente en un `git worktree` con una ruta nueva y efímera
+ * (`~/orca/workspaces/<repo>/<nombre>`). Para el registro cada una era un proyecto desconocido:
+ * se volvía a preguntar "¿este proyecto va a ClickUp?" en cada workspace aunque el repo ya
+ * estuviera decidido, y como el bot no tenía a quién preguntarle, quedaba `pending` y trabajaba
+ * sin registrar nada. Medido el 17 dic 2026: 16 workspaces de un mismo repo en `pending` con el
+ * checkout principal configurado. El worktree comparte el `.git` del principal: es el mismo repo.
+ *
+ * Se lee el disco en vez de lanzar `git rev-parse`, porque lo llama el guard en cada escritura.
+ * Git escribe en el worktree un `.git` ARCHIVO con `gitdir: <principal>/.git/worktrees/<nombre>`,
+ * y en ese directorio un `commondir` (casi siempre `../..`) que apunta al `.git` común. Un
+ * submódulo también tiene `.git` archivo, pero su directorio no tiene `commondir`: no es un
+ * worktree y no se confunde.
+ */
+export function mainCheckoutOf(dir) {
+  const raiz = worktreeRoot(dir);
+  if (!raiz || !isLinkedWorktree(raiz)) return null;
+  try {
+    const contenido = fs.readFileSync(path.join(raiz, '.git'), 'utf8').trim();
+    if (!contenido.startsWith(GITDIR_FILE_PREFIX)) return null;
+    const gitdirEscrito = contenido.slice(GITDIR_FILE_PREFIX.length).trim();
+    // Git puede escribir la ruta relativa al worktree (`worktree.useRelativePaths`).
+    const gitdir = path.resolve(raiz, gitdirEscrito);
+    const commondirEscrito = fs.readFileSync(path.join(gitdir, COMMONDIR_FILE), 'utf8').trim();
+    const gitComun = path.resolve(gitdir, commondirEscrito);
+    // Un repo bare no tiene checkout principal: su directorio común no se llama `.git`.
+    if (path.basename(gitComun) !== '.git') return null;
+    const principal = canonicalProjectKey(path.dirname(gitComun));
+    return principal && principal !== raiz ? principal : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * La ruta de un archivo RELATIVA a la raíz del proyecto, en formato POSIX.
  *
