@@ -21,6 +21,8 @@ user picks with the keyboard, in the session, as in any other harness flow.
 (`CLAUDE_CODE_SESSION_ATTENDED=0`, `CLICKUP_FLOW_UNATTENDED=1`, or an orchestrator such as Orca
 that blocks it), ask in plain text instead: one question at a time, at the end of your message,
 with the options written out, and wait for the answer. A dialog nobody sees leaves the setup stuck.
+Orca's native chat does show the dialog, so there the session start does not ask for text; trust
+what the session start says rather than guessing from the environment.
 
 **Do not print numbered lists asking them to answer in writing.** A text menu forces them to
 read, type and get the number right; and if the user answers "the second one" or with a partial

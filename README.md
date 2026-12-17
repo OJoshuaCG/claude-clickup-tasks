@@ -546,12 +546,15 @@ Los comandos y la skill están en inglés desde la v1.1. Los nombres viejos de l
 
 ### Funciona en cualquier entorno: Claude Code, Orca, herdr u otro
 
-No se reconoce a ningún programa por su nombre: se leen tres variables de entorno genéricas.
+Casi no se reconoce a ningún programa por su nombre: se leen variables de entorno genéricas. La
+única excepción es el chat nativo de Orca, porque ahí Claude Code dice que nadie mira el diálogo
+aunque la persona sí lo ve.
 
 | Variable | Efecto |
 | --- | --- |
 | `CLICKUP_FLOW_UNATTENDED=1` | Las preguntas se hacen en texto, al final del mensaje, en vez de con el diálogo de preguntas. `=0` fuerza el diálogo. Gana sobre la siguiente |
 | `CLAUDE_CODE_SESSION_ATTENDED=0` | La pone Claude Code cuando nadie mira el diálogo (Orca, por ejemplo): mismo efecto que la anterior |
+| `ORCA_CHAT_SCRATCH_DIR` sin `ORCA_TERMINAL_HANDLE`, `ORCA_PANE_KEY` ni `ORCA_AGENT_PANE` | Es el chat nativo de Orca: el diálogo sí se ve, así que se usa aunque la anterior valga 0. En una terminal de workspace (donde corren los bots) sigue en texto, para que el bot que contesta por ellos lo lea |
 | `CLICKUP_TASK_ID=<id>` | La tarea que asignó el orquestador. Se reclama sola en la primera escritura, salvo que otra sesión viva ya la tenga. El START, el avance y el cierre en ClickUp se siguen exigiendo |
 
 Los reclamos hechos desde un `git worktree` se guardan en el proyecto registrado (el checkout

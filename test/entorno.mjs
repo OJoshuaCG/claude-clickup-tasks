@@ -87,6 +87,8 @@ const VARIABLES_CONTROLADAS = [
   H.HOST_ENV.unattended,
   H.HOST_ENV.claudeCodeAttended,
   H.HOST_ENV.assignedTask,
+  H.HOST_ENV.orchestratorChat,
+  ...H.HOST_ENV.orchestratorTerminals,
 ];
 
 /** Corre el CLI desde `cwd` con exactamente las variables de `entorno`. */
@@ -147,6 +149,29 @@ check('la variable propia gana sobre la del entorno, en los dos sentidos', () =>
     H.questionChannel({ CLICKUP_FLOW_UNATTENDED: '0', CLAUDE_CODE_SESSION_ATTENDED: '0' }) === 'dialogo',
     'no forzó el diálogo',
   );
+});
+
+// Decisión del usuario, 17 dic 2026: en el chat nativo de Orca la persona habla directo con el
+// agente y el diálogo sí se ve. En las terminales de workspace trabajan los bots, cuyas preguntas
+// contesta Joel, que solo lee texto.
+const CHAT_NATIVO = { CLAUDE_CODE_SESSION_ATTENDED: '0', ORCA_CHAT_SCRATCH_DIR: '/tmp/chat-scratch/abc' };
+
+check('el chat nativo de Orca pregunta con diálogo aunque Claude Code diga ATTENDED=0', () => {
+  assert(H.questionChannel(CHAT_NATIVO) === 'dialogo', 'mandó a texto en el chat donde la persona lee');
+});
+
+check('una terminal de workspace sigue en texto aunque tenga carpeta de chat', () => {
+  for (const handle of ['ORCA_TERMINAL_HANDLE', 'ORCA_PANE_KEY', 'ORCA_AGENT_PANE']) {
+    assert(H.questionChannel({ ...CHAT_NATIVO, [handle]: 'pane-1' }) === 'texto', `${handle} no la marcó como terminal`);
+  }
+});
+
+check('una carpeta de chat vacía no cuenta como chat nativo', () => {
+  assert(H.questionChannel({ ...CHAT_NATIVO, ORCA_CHAT_SCRATCH_DIR: '  ' }) === 'texto', 'tomó una variable vacía');
+});
+
+check('la variable propia gana también sobre el chat nativo', () => {
+  assert(H.questionChannel({ ...CHAT_NATIVO, CLICKUP_FLOW_UNATTENDED: '1' }) === 'texto', 'no forzó el texto');
 });
 
 check('un valor ilegible no cambia nada', () => {
