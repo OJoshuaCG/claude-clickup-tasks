@@ -100,6 +100,16 @@ function cli(args, { cwd = PROJ, stdin = null, entorno = {} } = {}) {
   return { code: r.status, out: r.stdout ?? '', err: r.stderr ?? '' };
 }
 
+// El hook Stop pide seguir con un contexto para el agente (exit 0 + JSON en stdout), no con un
+// bloqueo que el chat muestra como error. `null` = deja cerrar el turno. Ver `cmdStopHook`.
+function contextoDeCierre(r) {
+  try {
+    return JSON.parse(r.out)?.hookSpecificOutput?.additionalContext ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function editar(cwd, entorno, session = 'sesion-a') {
   return cli(['guard'], {
     cwd,
@@ -237,7 +247,7 @@ check('la tarea asignada sigue exigiendo el registro al cerrar el turno', () => 
     entorno: { CLAUDE_CODE_SESSION_ID: 'sesion-a' },
     stdin: JSON.stringify({ cwd: PROJ, session_id: 'sesion-a' }),
   });
-  assert(r.code === 2 && /TAREA-ENV2/.test(r.err), 'dejó cerrar el turno sin registrar nada en ClickUp');
+  assert(r.code === 0 && /TAREA-ENV2/.test(contextoDeCierre(r) ?? ''), 'dejó cerrar el turno sin registrar nada en ClickUp');
 });
 
 check('no le quita la tarea a otra sesión que la tiene viva', () => {

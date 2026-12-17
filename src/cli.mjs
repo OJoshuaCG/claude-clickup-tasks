@@ -1491,46 +1491,55 @@ async function cmdStopHook() {
     return 0;
   }
 
+  // DOS CASOS, DOS FRASES. Antes un solo texto decía "NO hay ninguna mutación registrada" también
+  // para la tarea que sí estaba al día y solo tenía código nuevo sin comentar: el agente y el
+  // usuario leían que algo había fallado cuando faltaba un paso normal (aviso en omnicanal-api,
+  // 17 dic 2026, tarea ClickUp 1dfm34yf4g2).
+  const sinRegistro = pendientes.filter((c) => !claimVerified(c));
+  const sinAvance = pendientes.filter((c) => claimVerified(c));
   const varias = pendientes.length > 1;
-  err(
-    [
-      varias
-        ? `No termines todavía: ${pendientes.length} tareas tuyas están reclamadas y NO hay`
-        : `No termines todavía: la tarea ${pendientes[0].task_id} está reclamada y NO hay ninguna`,
-      varias
-        ? 'ninguna mutación de ClickUp registrada para ellas en este proyecto.'
-        : 'mutación de ClickUp registrada para ella en este proyecto.',
-      '',
-      ...pendientes.map(
-        (c) => `  · ${c.task_id} — ${c.title ?? 's/título'} (reclamada ${c.claimed_at})`,
-      ),
-      '',
-      pendientes.some((c) => claimVerified(c))
-        ? 'Las que ya tenían registro escribieron código DESPUÉS de su última mutación: falta el comentario de avance o el cierre.\n'
-        : null,
-      'Esto no lo dice el modelo: lo dice el harness. El hook `PostToolUse` registra cada',
-      'llamada de escritura al MCP de ClickUp, y para estas tareas no vio ninguna.',
-      '',
-      'Antes de cerrar, hacé lo que corresponda por MCP, TAREA POR TAREA:',
-      '',
-      '  · Si la tarea existe y el trabajo avanzó → comentario de avance en ESA tarea.',
-      '  · Si el trabajo terminó → estado final + comentario de cierre, y después',
-      `    \`${ctx.cli} release --task-id <id>\`.`,
-      `  · Si te retirás a mitad → \`on hold\` con el motivo, y \`${ctx.cli} release --task-id <id>\`.`,
-      `  · Si el claim fue un error → \`${ctx.cli} release --task-id <id> --force\`.`,
-      '',
-      // `null`, no `''`: la lista tiene líneas en blanco a propósito y filtrarlas por vacío
-      // pegotearía todos los párrafos.
-      varias
-        ? 'El id no es opcional: son varias y ninguna es "la actual". Resolver una no cierra la otra.'
-        : null,
-      `(Este aviso aparece ${MAX_BLOQUEOS_STOP} veces como máximo. Después el turno cierra igual,`,
-      'pero el proyecto queda bloqueado para escribir hasta reconciliar.)',
-    ]
-      .filter((l) => l !== null)
-      .join('\n'),
-  );
-  return 2;
+  const renglon = (c) => `  · ${c.task_id} — ${c.title ?? 's/título'} (reclamada ${c.claimed_at})`;
+  const texto = [
+    '[clickup-flow] Antes de terminar falta poner ClickUp al día. Es un paso normal del protocolo,',
+    'no un error: lo detectó el hook que registra las llamadas a ClickUp.',
+    '',
+    ...(sinRegistro.length
+      ? ['Sin ningún registro en ClickUp todavía (ni alta, ni comentario, ni cambio de estado):', ...sinRegistro.map(renglon), '']
+      : []),
+    ...(sinAvance.length
+      ? ['Con código escrito después de su último registro en ClickUp:', ...sinAvance.map(renglon), '']
+      : []),
+    'Hacé lo que corresponda por MCP, tarea por tarea:',
+    '  · Si el trabajo sigue → comentario de avance en esa tarea.',
+    `  · Si terminó → estado final + comentario de cierre, y después \`${ctx.cli} release --task-id <id>\`.`,
+    `  · Si lo dejás a mitad → \`on hold\` con el motivo, y \`${ctx.cli} release --task-id <id>\`.`,
+    `  · Si el reclamo fue un error → \`${ctx.cli} release --task-id <id> --force\`.`,
+    // `null`, no `''`: la lista tiene líneas en blanco a propósito y filtrarlas por vacío
+    // pegotearía los párrafos.
+    varias ? 'El id no es opcional: son varias y ninguna es "la actual". Resolver una no cierra la otra.' : null,
+    '',
+    'No hace falta anunciárselo al usuario: hacelo y terminá. Si ClickUp no responde, decíselo.',
+    `(Se recuerda ${MAX_BLOQUEOS_STOP} veces como máximo; después el turno cierra igual y el proyecto`,
+    'queda bloqueado para escribir hasta poner ClickUp al día.)',
+  ]
+    .filter((l) => l !== null)
+    .join('\n');
+  return pedirAlAgenteAntesDeCerrar(texto);
+}
+
+/**
+ * Devolverle al agente una indicación ANTES de que termine el turno, sin bloquear con error.
+ *
+ * POR QUÉ NO `exit 2`. Claude Code muestra el stderr de un `Stop` que sale con 2 como
+ * "Stop hook feedback", y en el chat se lee como una falla aunque solo falte un comentario en
+ * ClickUp. `hookSpecificOutput.additionalContext` es el canal que la documentación de hooks da
+ * para "feedback que no es un error": el turno sigue y el agente lo recibe igual. La obligación no
+ * se debilita: el conteo de `MAX_BLOQUEOS_STOP` y el `sync_failed` de después siguen intactos.
+ */
+function pedirAlAgenteAntesDeCerrar(texto) {
+  const salida = { hookSpecificOutput: { hookEventName: 'Stop', additionalContext: texto } };
+  say(JSON.stringify(salida));
+  return 0;
 }
 
 // ---------------------------------------------------------------------------------------------

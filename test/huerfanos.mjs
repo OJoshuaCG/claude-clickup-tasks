@@ -89,6 +89,16 @@ function cli(args, { stdin = null, session = null } = {}) {
 }
 const hook = (nombre, payload) => cli([nombre], { stdin: JSON.stringify(payload) });
 
+// El hook Stop pide seguir con un contexto para el agente (exit 0 + JSON en stdout), no con un
+// bloqueo que el chat muestra como error. `null` = deja cerrar el turno. Ver `cmdStopHook`.
+function contextoDeCierre(r) {
+  try {
+    return JSON.parse(r.out)?.hookSpecificOutput?.additionalContext ?? null;
+  } catch {
+    return null;
+  }
+}
+
 const limpiar = () => S.dropState(PROJ);
 const ids = () => S.activeClaims(S.readState(PROJ)).map((c) => c.task_id).sort();
 
@@ -192,14 +202,17 @@ check('reclamo ya verificado + código escrito sin mutación posterior: el turno
   evidenciaSana();
   S.recordMcpWrite(PROJ, { tool: 'clickup_update_task', taskId: 'A-1' });
   cli(['claim', '--task-id', 'A-1', '--title', 'Tarea A'], { session: 'sesion-a' });
-  assert(
-    hook('stop-hook', { cwd: PROJ, session_id: 'sesion-a' }).code === 0,
-    'exigió algo antes de que se escribiera una línea',
-  );
+  const antes = hook('stop-hook', { cwd: PROJ, session_id: 'sesion-a' });
+  assert(antes.code === 0 && contextoDeCierre(antes) === null, 'exigió algo antes de que se escribiera una línea');
   assert(guardWrite('sesion-a').code === 0, 'el guard bloqueó una escritura legítima');
   const r = hook('stop-hook', { cwd: PROJ, session_id: 'sesion-a' });
-  assert(r.code === 2, `dejó terminar con trabajo sin registrar (exit ${r.code})`);
-  assert(/DESPUÉS de su última mutación/.test(r.err), 'no explicó que falta el avance o cierre');
+  const contexto = contextoDeCierre(r);
+  assert(r.code === 0 && contexto, `dejó terminar con trabajo sin registrar (exit ${r.code})`);
+  assert(/después de su último registro/.test(contexto), 'no explicó que falta el avance o cierre');
+  assert(
+    !/Sin ningún registro|NO hay ninguna/.test(contexto),
+    'dijo que la tarea nunca se registró, y sí se registró: es el aviso que confundía',
+  );
 });
 
 check('una mutación MCP posterior al trabajo saldan el aviso', () => {
@@ -210,7 +223,7 @@ check('una mutación MCP posterior al trabajo saldan el aviso', () => {
   guardWrite('sesion-a');
   S.recordMcpWrite(PROJ, { tool: 'clickup_create_task_comment', taskId: 'A-1' });
   const r = hook('stop-hook', { cwd: PROJ, session_id: 'sesion-a' });
-  assert(r.code === 0, `siguió exigiendo tras el comentario (exit ${r.code}): ${r.err.slice(0, 200)}`);
+  assert(r.code === 0 && contextoDeCierre(r) === null, `siguió exigiendo tras el comentario: ${r.out.slice(0, 200)}`);
 });
 
 console.log(`\n${pass} pasaron, ${fail} fallaron\n`);

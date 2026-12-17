@@ -94,6 +94,16 @@ function cli(args, { stdin = null, session = null } = {}) {
 }
 const hook = (nombre, payload) => cli([nombre], { stdin: JSON.stringify(payload) });
 
+// El hook Stop pide seguir con un contexto para el agente (exit 0 + JSON en stdout), no con un
+// bloqueo que el chat muestra como error. `null` = deja cerrar el turno. Ver `cmdStopHook`.
+function contextoDeCierre(r) {
+  try {
+    return JSON.parse(r.out)?.hookSpecificOutput?.additionalContext ?? null;
+  } catch {
+    return null;
+  }
+}
+
 const limpiar = () => S.dropState(PROJ);
 const ids = () => S.activeClaims(S.readState(PROJ)).map((c) => c.task_id).sort();
 
@@ -444,9 +454,9 @@ check('la tarea SIN VERIFICAR de otra sesión no traba el cierre de turno de la 
 
   const r = hook('stop-hook', { cwd: PROJ, session_id: 'sesion-a' });
   assert(
-    r.code === 0,
+    r.code === 0 && contextoDeCierre(r) === null,
     `LA SESIÓN A QUEDÓ TRABADA POR LA TAREA DE B (exit ${r.code}): es el bloqueo cruzado que ` +
-      `este cambio elimina. ${r.err.slice(0, 200)}`,
+      `este cambio elimina. ${r.out.slice(0, 200)}`,
   );
 });
 
@@ -455,8 +465,8 @@ check('pero a la sesión que SÍ tiene trabajo sin registrar se le sigue exigien
   evidenciaSana();
   cli(['claim', '--task-id', 'B-2', '--title', 'Tarea B'], { session: 'sesion-b' });
   const r = hook('stop-hook', { cwd: PROJ, session_id: 'sesion-b' });
-  assert(r.code === 2, `dejó cerrar el turno con trabajo sin sincronizar (exit ${r.code})`);
-  assert(/B-2/.test(r.err), 'no dijo cuál tarea');
+  assert(r.code === 0 && contextoDeCierre(r), `dejó cerrar el turno con trabajo sin sincronizar (exit ${r.code})`);
+  assert(/B-2/.test(contextoDeCierre(r)), 'no dijo cuál tarea');
 });
 
 check('con varias pendientes propias, el aviso las nombra a todas y exige el id', () => {
@@ -465,9 +475,10 @@ check('con varias pendientes propias, el aviso las nombra a todas y exige el id'
   cli(['claim', '--task-id', 'A-1', '--title', 'Tarea A'], { session: 'sesion-a' });
   cli(['claim', '--task-id', 'B-2', '--title', 'Tarea B'], { session: 'sesion-a' });
   const r = hook('stop-hook', { cwd: PROJ, session_id: 'sesion-a' });
-  assert(r.code === 2, 'no exigió nada');
-  assert(/A-1/.test(r.err) && /B-2/.test(r.err), 'no nombró las dos');
-  assert(/--task-id/.test(r.err), 'no dijo que el id es obligatorio para resolverlas');
+  const contexto = contextoDeCierre(r) ?? '';
+  assert(r.code === 0 && contexto, 'no exigió nada');
+  assert(/A-1/.test(contexto) && /B-2/.test(contexto), 'no nombró las dos');
+  assert(/--task-id/.test(contexto), 'no dijo que el id es obligatorio para resolverlas');
 });
 
 console.log('\nEL NOMBRE CANÓNICO DE LA TAREA\n');

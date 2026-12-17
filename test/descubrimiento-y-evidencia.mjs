@@ -113,6 +113,16 @@ function hook(nombre, payload) {
   return cli([nombre], JSON.stringify(payload));
 }
 
+// El hook Stop pide seguir con un contexto para el agente (exit 0 + JSON en stdout), no con un
+// bloqueo que el chat muestra como error. `null` = deja cerrar el turno. Ver `cmdStopHook`.
+function contextoDeCierre(r) {
+  try {
+    return JSON.parse(r.out)?.hookSpecificOutput?.additionalContext ?? null;
+  } catch {
+    return null;
+  }
+}
+
 const guard = (cwd, file, solicitud = null) =>
   hook('guard', {
     cwd,
@@ -324,7 +334,7 @@ const TAREA = '86abc1234';
   assert(/DESARMADA/.test(doc.out), 'doctor no avisa que la obligación está desarmada');
 
   const stop = hook('stop-hook', { cwd: ACTIVO, session_id: 'sin-plomeria' });
-  assert(stop.code === 0, 'el Stop bloqueó sin haber visto NUNCA una mutación MCP');
+  assert(stop.code === 0 && contextoDeCierre(stop) === null, 'el Stop exigió sin haber visto NUNCA una mutación MCP');
   assert(/no se exige nada/i.test(stop.err), 'bloqueó en silencio en vez de explicar');
 
   const rel = cli(['release', '--cwd', ACTIVO]);
@@ -365,11 +375,17 @@ console.log('\nEVIDENCIA: EL CLAIM NO SE CREE, SE VERIFICA\n');
 console.log('\nEL HOOK Stop NO DEJA CERRAR EL TURNO\n');
 
 {
-  assert(hook('stop-hook', { cwd: ACTIVO, session_id: 's1' }).code === 2, 'primer intento: bloquea');
-  assert(hook('stop-hook', { cwd: ACTIVO, session_id: 's1' }).code === 2, 'segundo intento: bloquea');
+  const primero = hook('stop-hook', { cwd: ACTIVO, session_id: 's1' });
+  assert(primero.code === 0 && contextoDeCierre(primero), 'primer intento: pide seguir');
+  assert(
+    /Sin ningún registro en ClickUp/.test(contextoDeCierre(primero)),
+    'dice que la tarea nunca se registró, que es este caso',
+  );
+  assert(!/Stop hook|error/i.test(primero.err), 'no deja nada en stderr que el chat muestre como error');
+  assert(contextoDeCierre(hook('stop-hook', { cwd: ACTIVO, session_id: 's1' })), 'segundo intento: pide seguir');
   const tercero = hook('stop-hook', { cwd: ACTIVO, session_id: 's1' });
   assert(
-    tercero.code === 0,
+    tercero.code === 0 && contextoDeCierre(tercero) === null,
     'tercer intento: SUELTA — un hook que bloquea para siempre cuelga la sesión',
   );
   assert(/SIN sincronizar/.test(tercero.err), 'pero deja dicho que se cerró sin sincronizar');
@@ -402,10 +418,8 @@ console.log('\nUNA MUTACIÓN REAL SALDA LA DEUDA\n');
     tool_input: { taskId: TAREA, commentText: 'PROGRESS' },
     tool_response: { id: 'comentario-2' },
   });
-  assert(
-    hook('stop-hook', { cwd: ACTIVO, session_id: 's2' }).code === 0,
-    'y el turno ya puede cerrarse',
-  );
+  const cierre = hook('stop-hook', { cwd: ACTIVO, session_id: 's2' });
+  assert(cierre.code === 0 && contextoDeCierre(cierre) === null, 'y el turno ya puede cerrarse');
   assert(cli(['release', '--cwd', ACTIVO]).code === 0, 'y la tarea se puede soltar');
 }
 
@@ -461,7 +475,8 @@ console.log('\nUN CONFIG ILEGIBLE NUNCA BLOQUEA\n');
   fs.writeFileSync(path.join(claudeHome, 'clickup-flow', 'config.json'), '{ esto no es json');
   assert(guard(ACTIVO, `${ACTIVO}/src/app.py`).code === 0, 'guard falla ABIERTO');
   assert(guardBash(ACTIVO, 'cat > x.py <<EOF\nx\nEOF').code === 0, 'guard por Bash falla ABIERTO');
-  assert(hook('stop-hook', { cwd: ACTIVO, session_id: 's3' }).code === 0, 'stop-hook no bloquea');
+  const stopIlegible = hook('stop-hook', { cwd: ACTIVO, session_id: 's3' });
+  assert(stopIlegible.code === 0 && contextoDeCierre(stopIlegible) === null, 'stop-hook no exige nada');
   assert(hook('sync-hook', { cwd: ACTIVO, tool_name: 'x' }).code === 0, 'sync-hook no rompe');
   assert(hook('session-start', { cwd: ACTIVO }).code === 0, 'session-start no rompe');
 }
